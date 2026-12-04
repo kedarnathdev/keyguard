@@ -10,8 +10,20 @@
     native <methods>;
 }
 
-# Keep custom views
--keep public class * extends android.view.View
+# Room database
+-keep class com.keyguard.keyboard.data.entity.** { *; }
+-keep class com.keyguard.keyboard.data.dao.** { *; }
+-keep class com.keyguard.keyboard.data.KeyGuardDatabase { *; }
+
+# Kotlinx coroutines
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+
+# Keep data classes
+-keep class com.keyguard.keyboard.keyboard.KeyGuardKeyboard$Key { *; }
 
 # Optimization settings
 -optimizationpasses 5

@@ -8,57 +8,104 @@ import android.view.inputmethod.InputMethodManager
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 
+/**
+ * Main activity for KeyGuard keyboard.
+ * Handles onboarding flow and settings management.
+ */
 class MainActivity : AppCompatActivity() {
     
-    private var step = 0
+    companion object {
+        private const val PREFS_NAME = "keyguard_prefs"
+        private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
+        private const val KEY_IS_ENABLED = "is_enabled"
+        private const val KEY_IS_SELECTED = "is_selected"
+    }
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         
-        // Check if keyboard is enabled
         checkKeyboardStatus()
     }
     
+    override fun onResume() {
+        super.onResume()
+        // Re-check status when returning from settings
+        checkKeyboardStatus()
+    }
+    
+    /**
+     * Check if keyboard is enabled and selected, show appropriate screen.
+     */
     private fun checkKeyboardStatus() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        val enabledInputMethods = imm.enabledInputMethodList
-        val isEnabled = enabledInputMethods.any { 
+        
+        val isEnabled = imm.enabledInputMethodList.any { 
             it.packageName == packageName 
         }
         
-        if (!isEnabled) {
-            // Show enable keyboard screen
-            showEnableKeyboardPrompt()
-        } else if (!isKeyboardSelected()) {
-            // Show select keyboard screen
-            showSelectKeyboardPrompt()
-        } else {
-            // Show settings
-            showSettings()
+        val isSelected = isKeyboardSelected()
+        
+        when {
+            !isEnabled -> {
+                // Show enable keyboard screen
+                showEnableKeyboardPrompt()
+            }
+            !isSelected -> {
+                // Show select keyboard screen
+                showSelectKeyboardPrompt()
+            }
+            else -> {
+                // Show settings
+                showSettings()
+            }
         }
     }
     
+    /**
+     * Open system settings to enable the keyboard.
+     */
     private fun showEnableKeyboardPrompt() {
-        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        try {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        } catch (e: Exception) {
+            // Handle case where settings activity doesn't exist
+            e.printStackTrace()
+        }
     }
     
+    /**
+     * Show system input method picker.
+     */
     private fun showSelectKeyboardPrompt() {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showInputMethodPicker()
+        try {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        } catch (e: Exception) {
+            // Handle potential errors
+            e.printStackTrace()
+        }
     }
     
+    /**
+     * Check if KeyGuard is the currently selected keyboard.
+     */
     private fun isKeyboardSelected(): Boolean {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        val defaultInputMethod = Settings.Secure.getString(
-            contentResolver,
-            Settings.Secure.DEFAULT_INPUT_METHOD
-        )
-        return defaultInputMethod?.contains(packageName) == true
+        return try {
+            val defaultInputMethod = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD
+            )
+            defaultInputMethod?.contains(packageName) == true
+        } catch (e: Exception) {
+            false
+        }
     }
     
+    /**
+     * Show the settings fragment.
+     */
     private fun showSettings() {
-        // Load settings fragment
         supportFragmentManager
             .beginTransaction()
             .replace(R.id.container, SettingsFragment())

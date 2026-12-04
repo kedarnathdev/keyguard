@@ -35,7 +35,7 @@
     </PreferenceCategory>
     
     <PreferenceCategory 
-        android:title="Text Input"
+        android:title="@string/settings_text_input"
         app:iconSpaceReserved="false">
         
         <SwitchPreferenceCompat
@@ -58,7 +58,7 @@
     </PreferenceCategory>
     
     <PreferenceCategory 
-        android:title="Privacy"
+        android:title="@string/settings_privacy"
         app:iconSpaceReserved="false">
         
         <Preference

@@ -25,28 +25,42 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
       
-    - name: Build with Gradle
-      run: ./gradlew build
+    - name: Run lint checks
+      run: ./gradlew lint
       
     - name: Run unit tests
       run: ./gradlew test
       
-    - name: Build Debug APK (for testing)
+    - name: Build Debug APK
       run: ./gradlew assembleDebug
       
-    - name: Build Release APK (unsigned)
+    - name: Build Release APK
       run: ./gradlew assembleRelease
       
-    - name: Upload Debug APK artifact
+    - name: Upload lint results
+      uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: lint-results
+        path: app/build/reports/lint-results-debug.html
+        
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results
+        path: app/build/reports/tests/testDebugUnitTest/
+        
+    - name: Upload Debug APK
       uses: actions/upload-artifact@v4
       with:
         name: keyguard-debug-apk
         path: app/build/outputs/apk/debug/app-debug.apk
         
-    - name: Upload Release APK artifact (unsigned)
+    - name: Upload Release APK
       uses: actions/upload-artifact@v4
       with:
-        name: keyguard-release-apk-unsigned
+        name: keyguard-release-apk
         path: app/build/outputs/apk/release/app-release-unsigned.apk
         
   release:
@@ -58,16 +72,18 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
       
-    - name: Download APK artifact
+    - name: Download Debug APK
       uses: actions/download-artifact@v4
       with:
         name: keyguard-debug-apk
         
-    - name: Get version name
+    - name: Get version info
       id: version
       run: |
-        VERSION_NAME=$(grep "versionName" app/build.gradle.kts | awk -F '"' '{print $2}')
+        VERSION_NAME=$(grep "versionName" app/build.gradle.kts | sed 's/.*"\([^"]*\)".*/\1/')
+        VERSION_CODE=$(grep "versionCode" app/build.gradle.kts | sed 's/.*= \([0-9]*\).*/\1/')
         echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
+        echo "version_code=$VERSION_CODE" >> $GITHUB_OUTPUT
         
     - name: Create Release
       uses: softprops/action-gh-release@v1
@@ -75,27 +91,51 @@ jobs:
         tag_name: v${{ steps.version.outputs.version_name }}
         name: KeyGuard v${{ steps.version.outputs.version_name }}
         body: |
-          ## KeyGuard Privacy Keyboard v${{ steps.version.outputs.version_name }}
+          ## 🔐 KeyGuard Privacy Keyboard v${{ steps.version.outputs.version_name }}
           
-          ### Features
-          - Privacy-first keyboard with no telemetry
-          - No internet access required
-          - Customizable themes (Light/Dark/System)
-          - Word suggestions and autocorrect
-          - Smooth animations and haptic feedback
-          - Material Design interface
+          **A privacy-first Android keyboard with zero data collection, zero internet access, and complete transparency.**
           
-          ### What's New
-          - Initial release
+          ### ✨ Features
+          - 🎹 Full QWERTY keyboard with proper layout
+          - 🔤 Smart word suggestions and autocomplete
+          - ✏️ Intelligent autocorrect for common misspellings
+          - 📝 Local dictionary that learns new words
+          - 🎨 Beautiful Light, Dark, and System themes
+          - 📱 Haptic feedback with no extra permissions
+          - ⚡ Fast, lightweight, and battery-efficient
           
-          ### Installation
-          1. Download the APK
+          ### 🛡️ Privacy Guarantees
+          - ✅ No internet access (enforced by OS)
+          - ✅ No telemetry or analytics
+          - ✅ No cloud storage
+          - ✅ All data stays on device
+          - ✅ Open source - audit the code yourself
+          
+          ### 📥 Installation
+          1. Download `app-debug.apk` below
           2. Enable "Install from Unknown Sources" in Android settings
           3. Open the APK and install
-          4. Go to Settings → System → Languages & input → Virtual keyboard
-          5. Enable KeyGuard and set as default
+          4. Go to: Settings → System → Languages & input → Virtual keyboard
+          5. Enable **KeyGuard** and set as default keyboard
           
-          **Supported Android versions:** Android 8.0 (API 26) and above
+          ### 📱 Requirements
+          - Android 8.0 (API 26) or higher
+          - ~2MB storage space
+          
+          ### 🔧 Technical Details
+          - **Version Code**: ${{ steps.version.outputs.version_code }}
+          - **Min SDK**: 26 (Android 8.0)
+          - **Target SDK**: 34 (Android 14)
+          - **Built with**: Kotlin, Android SDK 34, Gradle 8.2
+          
+          ### 📝 Full Changelog
+          See [CHANGELOG.md](https://github.com/kedarnathdev/keyguard/blob/main/CHANGELOG.md)
+          
+          ---
+          
+          **Made with ❤️ for privacy**
+          
+          [⬆ Back to Top](https://github.com/kedarnathdev/keyguard#keyguard---privacy-first-android-keyboard-)
         files: app-debug.apk
         draft: false
         prerelease: false

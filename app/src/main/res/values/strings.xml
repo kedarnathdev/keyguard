@@ -25,6 +25,8 @@
     <string name="settings_autocorrect">Autocorrect</string>
     <string name="settings_suggestions">Word Suggestions</string>
     <string name="settings_learn_new_words">Learn New Words</string>
+    <string name="settings_text_input">Text Input</string>
+    <string name="settings_privacy">Privacy</string>
     
     <!-- Keyboard -->
     <string name="key_space">Space</string>
@@ -33,6 +35,10 @@
     <string name="key_shift">Shift</string>
     <string name="key_abc">ABC</string>
     <string name="key_symbols">SYM</string>
+    <string name="key_caps_lock">Caps Lock</string>
+    <string name="key_shift_active">Shift Active</string>
+    <string name="suggestions_bar">Suggestions</string>
+    <string name="no_suggestions">No suggestions</string>
     
     <!-- Privacy -->
     <string name="privacy_title">Privacy Policy</string>
