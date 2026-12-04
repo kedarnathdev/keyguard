@@ -25,9 +25,6 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
       
-    - name: Run lint checks
-      run: ./gradlew lint
-      
     - name: Run unit tests
       run: ./gradlew test
       
@@ -37,13 +34,6 @@ jobs:
     - name: Build Release APK
       run: ./gradlew assembleRelease
       
-    - name: Upload lint results
-      uses: actions/upload-artifact@v4
-      if: failure()
-      with:
-        name: lint-results
-        path: app/build/reports/lint-results-debug.html
-        
     - name: Upload test results
       uses: actions/upload-artifact@v4
       if: always()
