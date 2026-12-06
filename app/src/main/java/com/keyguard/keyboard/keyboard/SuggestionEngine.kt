@@ -53,13 +53,20 @@ class SuggestionEngine(private val context: Context) {
         val prefix = currentWord.lowercase()
         
         // Get learned words first (higher priority)
-        runBlocking {
-            try {
-                val learnedWords = learnedWordDao.getWordsWithPrefix(prefix, 5)
-                suggestions.addAll(learnedWords.map { it.word })
-            } catch (e: Exception) {
-                // Database might not be ready, continue with common words
+        try {
+            // Use runBlocking with a timeout to avoid ANR
+            val learnedWords = runBlocking {
+                try {
+                    withTimeout(100) {
+                        learnedWordDao.getWordsWithPrefix(prefix, 5)
+                    }
+                } catch (e: Exception) {
+                    emptyList()
+                }
             }
+            suggestions.addAll(learnedWords.map { it.word })
+        } catch (e: Exception) {
+            // Database might not be ready, continue with common words
         }
         
         // Add common words that match

@@ -31,6 +31,10 @@ class KeyGuardKeyboard(private val context: Context) {
     private var capsLock: Boolean = false
     private var passwordMode: Boolean = false
     
+    init {
+        buildKeys()
+    }
+    
     /**
      * Represents a single keyboard key.
      * @param code Key code (ASCII or custom keycode)

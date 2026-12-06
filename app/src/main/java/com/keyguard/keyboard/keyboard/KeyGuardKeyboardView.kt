@@ -156,7 +156,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     fun setKeyboard(keyboard: KeyGuardKeyboard) {
         this.keyboard = keyboard
         this.keys = keyboard.getKeys()
-        updateKeyboard()
+        requestLayout()
+        invalidate()
     }
     
     fun setSuggestionEngine(engine: SuggestionEngine) {
@@ -164,9 +165,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
     
     fun updateKeyboard() {
-        keys = keyboard.getKeys()
-        requestLayout()
-        invalidate()
+        if (::keyboard.isInitialized) {
+            keys = keyboard.getKeys()
+            requestLayout()
+            invalidate()
+        }
     }
     
     fun updateSuggestions(suggestions: List<String>) {
@@ -196,6 +199,13 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        
+        // Safety check - ensure keyboard is initialized
+        if (!::keyboard.isInitialized || keys.isEmpty()) {
+            // Draw a placeholder background
+            canvas.drawColor(keyboardBgColor)
+            return
+        }
         
         // Draw suggestions bar
         drawSuggestionsBar(canvas)

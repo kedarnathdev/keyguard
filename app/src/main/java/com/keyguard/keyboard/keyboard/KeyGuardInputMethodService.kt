@@ -26,9 +26,14 @@ class KeyGuardInputMethodService : InputMethodService() {
     
     override fun onCreate() {
         super.onCreate()
-        keyboard = KeyGuardKeyboard(this)
-        suggestionEngine = SuggestionEngine(this)
-        autocorrectEngine = AutocorrectEngine(this)
+        try {
+            keyboard = KeyGuardKeyboard(this)
+            suggestionEngine = SuggestionEngine(this)
+            autocorrectEngine = AutocorrectEngine(this)
+        } catch (e: Exception) {
+            // Log but don't crash - create minimal working state
+            e.printStackTrace()
+        }
     }
     
     override fun onDestroy() {
@@ -37,10 +42,16 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
     
     override fun onCreateInputView(): View {
-        keyboardView = KeyGuardKeyboardView(this)
-        keyboardView.setKeyboard(keyboard)
-        keyboardView.setSuggestionEngine(suggestionEngine)
-        return keyboardView
+        return try {
+            keyboardView = KeyGuardKeyboardView(this)
+            keyboardView.setKeyboard(keyboard)
+            keyboardView.setSuggestionEngine(suggestionEngine)
+            keyboardView
+        } catch (e: Exception) {
+            e.printStackTrace()
+            // Return a simple view to avoid crash
+            View(this)
+        }
     }
     
     override fun onCreateCandidatesView(): View? {
@@ -53,6 +64,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         
         // Reset state
         currentWord.clear()
+        
+        // Safety check
+        if (!::keyboard.isInitialized || !::keyboardView.isInitialized) {
+            return
+        }
         
         // Detect input type and adjust keyboard accordingly
         attribute?.let { info ->
@@ -96,20 +112,26 @@ class KeyGuardInputMethodService : InputMethodService() {
     fun onKey(code: Int) {
         val ic = currentInputConnection ?: return
         
+        if (!::keyboard.isInitialized) return
+        
         when (code) {
             KeyGuardKeyboard.KEYCODE_DELETE -> {
                 handleBackspace()
             }
             KeyGuardKeyboard.KEYCODE_SHIFT -> {
                 keyboard.toggleShift()
-                keyboardView.updateKeyboard()
+                if (::keyboardView.isInitialized) {
+                    keyboardView.updateKeyboard()
+                }
             }
             KeyGuardKeyboard.KEYCODE_ENTER -> {
                 handleEnter()
             }
             KeyGuardKeyboard.KEYCODE_MODE_CHANGE -> {
                 keyboard.toggleMode()
-                keyboardView.updateKeyboard()
+                if (::keyboardView.isInitialized) {
+                    keyboardView.updateKeyboard()
+                }
             }
             KeyGuardKeyboard.KEYCODE_SPACE -> {
                 handleSpace()
@@ -155,7 +177,9 @@ class KeyGuardInputMethodService : InputMethodService() {
         currentWord.clear()
         
         // Update UI
-        keyboardView.clearSuggestions()
+        if (::keyboardView.isInitialized) {
+            keyboardView.clearSuggestions()
+        }
     }
     
     fun onText(text: CharSequence) {
@@ -166,10 +190,12 @@ class KeyGuardInputMethodService : InputMethodService() {
      * Play haptic feedback on key press.
      */
     private fun playKeyClick(code: Int) {
-        keyboardView.performHapticFeedback(
-            android.view.HapticFeedbackConstants.KEYBOARD_TAP,
-            android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-        )
+        if (::keyboardView.isInitialized) {
+            keyboardView.performHapticFeedback(
+                android.view.HapticFeedbackConstants.KEYBOARD_TAP,
+                android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+            )
+        }
     }
     
     /**
@@ -186,7 +212,9 @@ class KeyGuardInputMethodService : InputMethodService() {
             currentWord.deleteCharAt(currentWord.length - 1)
             updateSuggestions()
         } else {
-            keyboardView.clearSuggestions()
+            if (::keyboardView.isInitialized) {
+                keyboardView.clearSuggestions()
+            }
         }
         
         playKeyClick(KeyGuardKeyboard.KEYCODE_DELETE)
@@ -199,7 +227,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         val ic = currentInputConnection ?: return
         
         // Try autocorrect on current word
-        if (currentWord.isNotEmpty()) {
+        if (currentWord.isNotEmpty() && ::suggestionEngine.isInitialized && ::autocorrectEngine.isInitialized) {
             val correction = autocorrectEngine.getCorrection(currentWord.toString())
             if (correction != null) {
                 // Replace word with correction
@@ -216,7 +244,9 @@ class KeyGuardInputMethodService : InputMethodService() {
         
         ic.commitText(" ", 1)
         currentWord.clear()
-        keyboardView.clearSuggestions()
+        if (::keyboardView.isInitialized) {
+            keyboardView.clearSuggestions()
+        }
         
         playKeyClick(KeyGuardKeyboard.KEYCODE_SPACE)
     }
@@ -229,7 +259,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         val action = currentInputEditorInfo?.imeOptions ?: 0
         
         // Learn current word before enter
-        if (currentWord.isNotEmpty()) {
+        if (currentWord.isNotEmpty() && ::suggestionEngine.isInitialized) {
             suggestionEngine.learnWord(currentWord.toString())
             currentWord.clear()
         }
@@ -255,7 +285,9 @@ class KeyGuardInputMethodService : InputMethodService() {
             }
         }
         
-        keyboardView.clearSuggestions()
+        if (::keyboardView.isInitialized) {
+            keyboardView.clearSuggestions()
+        }
         playKeyClick(KeyGuardKeyboard.KEYCODE_ENTER)
     }
     
@@ -263,6 +295,8 @@ class KeyGuardInputMethodService : InputMethodService() {
      * Update suggestions based on current word.
      */
     private fun updateSuggestions() {
+        if (!::keyboardView.isInitialized || !::suggestionEngine.isInitialized) return
+        
         if (currentWord.length >= 2) {
             val suggestions = suggestionEngine.getSuggestions(currentWord.toString())
             keyboardView.updateSuggestions(suggestions)
@@ -275,6 +309,8 @@ class KeyGuardInputMethodService : InputMethodService() {
      * Update keyboard state (called when configuration changes).
      */
     fun updateKeyboardState() {
-        keyboardView.updateKeyboard()
+        if (::keyboardView.isInitialized) {
+            keyboardView.updateKeyboard()
+        }
     }
 }
