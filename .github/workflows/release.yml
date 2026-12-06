@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,39 +37,39 @@ jobs:
       run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
       
     - name: Create Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ steps.get_version.outputs.VERSION }}
         name: KeyGuard ${{ steps.get_version.outputs.VERSION }}
         body: |
-          ## 🔐 KeyGuard Privacy Keyboard ${{ steps.get_version.outputs.VERSION }}
+          ## KeyGuard Privacy Keyboard ${{ steps.get_version.outputs.VERSION }}
           
           **A privacy-first Android keyboard with zero data collection, no internet access, and complete transparency.**
           
-          ### ✨ Features
-          - 🎹 Full QWERTY keyboard with proper layout
-          - 🔤 Word suggestions with database backing
-          - ✏️ Autocorrect for common misspellings
-          - 📝 Word learning and frequency tracking
-          - 🎨 Light, Dark, and System themes
-          - 📱 Symbol, numeric, and phone keyboards
-          - ⚡ Caps lock and key repeat
+          ### Features
+          - Full QWERTY keyboard with proper layout
+          - Word suggestions with database backing
+          - Autocorrect for common misspellings
+          - Word learning and frequency tracking
+          - Light, Dark, and System themes
+          - Symbol, numeric, and phone keyboards
+          - Caps lock and key repeat
           
-          ### 🛡️ Privacy Guarantees
-          - ✅ No internet access (enforced by Android OS)
-          - ✅ No data collection
-          - ✅ No telemetry
-          - ✅ All data stays on device
-          - ✅ Open source for full transparency
+          ### Privacy Guarantees
+          - No internet access (enforced by Android OS)
+          - No data collection
+          - No telemetry
+          - All data stays on device
+          - Open source for full transparency
           
-          ### 📥 Installation
+          ### Installation
           1. Download the APK below
           2. Enable "Install from Unknown Sources"
           3. Install the APK
-          4. Go to: Settings → System → Languages & input → Virtual keyboard
+          4. Go to: Settings > System > Languages & input > Virtual keyboard
           5. Enable KeyGuard and set as default
           
-          ### 📱 Requirements
+          ### Requirements
           - Android 8.0 (API 26) or higher
           - ~2MB storage space
           
