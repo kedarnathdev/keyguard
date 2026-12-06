@@ -13,7 +13,8 @@ import com.keyguard.keyboard.data.entity.LearnedWord
  */
 @Database(
     entities = [LearnedWord::class],
-    version = 1
+    version = 1,
+    exportSchema = false
 )
 abstract class KeyGuardDatabase : RoomDatabase() {
     

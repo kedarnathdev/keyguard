@@ -44,10 +44,6 @@ android {
         jvmTarget = "17"
     }
     
-    ksp {
-        arg("room.schemaLocation", "$projectDir/schemas")
-    }
-    
     buildFeatures {
         viewBinding = true
         compose = false
