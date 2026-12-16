@@ -8,6 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Keyboard themes: Gboard Dark, Gboard Light, KeyGuard Purple, Ocean, Sunset,
+  Forest and Mono, plus "follow system", chosen from Settings and applied to
+  the keys, toolbar strip, suggestions, key preview and emoji panel
+- The choice re-themes an open keyboard immediately, without restarting it
+
+### Fixed
+- Shift and caps lock now change the letter labels on the keys, not only the
+  text that reaches the editor; caps lock draws its own locked glyph
+- The shift glyph keeps its contrast on the active (accent) key in every theme
+
+### Changed
+- Keyboard layout now follows Gboard: a digit row on top, uppercase letter
+  labels, 4.6dp key gaps and 4.3dp edge padding on a ten-unit grid, 36dp / 38dp
+  / 41dp rows, a 1.5-unit shift and backspace, and the
+  `?123 , emoji space . enter` bottom row with a language label on the space bar
+  and a pill-shaped Enter key
+- Wide keys now cover the gaps they span, so every ten-unit row is exactly the
+  same width instead of the shift row sitting 11px narrow and off-centre
+- Suggestion strip is now a 52dp strip that shows the toolbar (settings, emoji,
+  hide keyboard) when there are no suggestions
+- Key press shows a short sink-and-shrink travel, and the key preview animates
+  in over 60ms instead of 90ms
+- Keys resolve a tap in the gap between two keys to the nearer key in the same
+  row; a tap in the gap between rows no longer types a key from the row above
+
+### Added
+- Emoji panel behind the emoji key and the toolbar
+- Reference-metric layout tests and a screenshot renderer for the whole keyboard
 - Room database implementation for learned words storage
 - Suggestion engine with autocomplete functionality
 - Autocorrect engine with common misspelling corrections

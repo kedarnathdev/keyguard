@@ -46,9 +46,17 @@ class TypingStateTest {
     }
 
     @Test
-    fun defaultStateDrawsLowercaseLabels() {
+    fun labelsFollowTheShiftState() {
         assertEquals("q", labelOf('Q'.code))
         assertEquals("m", labelOf('M'.code))
+
+        shift()
+        assertEquals("Q", labelOf('Q'.code))
+        assertEquals("M", labelOf('M'.code))
+
+        // Typing one letter spends the one-shot shift, so the labels go back.
+        type('Q'.code)
+        assertEquals("q", labelOf('Q'.code))
     }
 
     @Test
@@ -65,10 +73,16 @@ class TypingStateTest {
     }
 
     @Test
-    fun shiftDrawsUppercaseLabelsThenLowercaseAgain() {
+    fun shiftShowsOnTheShiftKeyAndInTheLabels() {
+        val shiftKey = { keyboard.getKeys().first { it.code == KeyGuardKeyboard.KEYCODE_SHIFT } }
+
+        assertFalse(shiftKey().isActive)
         shift()
+        assertTrue(shiftKey().isActive)
         assertEquals("H", labelOf('H'.code))
+
         type('H'.code)
+        assertFalse("shift clears after one letter", shiftKey().isActive)
         assertEquals("h", labelOf('H'.code))
     }
 

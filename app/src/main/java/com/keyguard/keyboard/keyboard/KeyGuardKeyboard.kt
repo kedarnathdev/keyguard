@@ -6,8 +6,19 @@ import android.content.Context
  * Represents the keyboard layout and key definitions.
  * Manages different keyboard modes and key states.
  *
- * Key labels are derived from the current shift/caps state, so every state
- * change rebuilds the key list. The view redraws whatever [getKeys] returns.
+ * The geometry follows the Gboard reference: every row is ten key units wide,
+ * the top row is the digit row, letters are labelled in uppercase whatever the
+ * shift state is, and the bottom row is
+ * `?123 , emoji space . enter` at 1.5 / 1 / 1 / 4 / 1 / 1.5 units.
+ *
+ * A key's [Key.width] is in those units, not a bare multiplier: the view turns
+ * a unit width into `units * keyWidth + (units - 1) * gap`, so a wide key
+ * covers the gaps it spans and every row comes out exactly the same width.
+ * Without that, the shift row was 11px narrower than the letter rows and sat
+ * visibly off-centre.
+ *
+ * Labels are derived from the current shift/caps state, so every state change
+ * rebuilds the key list. The view redraws whatever [getKeys] returns.
  */
 class KeyGuardKeyboard(private val context: Context) {
 
@@ -18,15 +29,42 @@ class KeyGuardKeyboard(private val context: Context) {
         const val KEYCODE_ENTER = -4
         const val KEYCODE_SPACE = 32
 
+        /** Opens the emoji panel. */
+        const val KEYCODE_EMOJI = -6
+
+        /** Toolbar: open KeyGuard's settings. */
+        const val KEYCODE_SETTINGS = -7
+
+        /** Toolbar: hide the keyboard. */
+        const val KEYCODE_HIDE = -8
+
         const val MODE_TEXT = 1
         const val MODE_NUMERIC = 2
         const val MODE_PHONE = 3
         const val MODE_SYMBOLS = 4
+        const val MODE_EMOJI = 5
+
+        /** Every row in the text layout spans this many key units. */
+        const val ROW_UNITS = 10f
+
+        private const val EMOJI_CODE_BASE = -1000
 
         // Standard QWERTY layout
         private val ROW_1 = "QWERTYUIOP"
         private val ROW_2 = "ASDFGHJKL"
         private val ROW_3 = "ZXCVBNM"
+        private val DIGITS = "1234567890"
+
+        private val EMOJI = listOf(
+            "\uD83D\uDE00", "\uD83D\uDE04", "\uD83D\uDE01", "\uD83D\uDE02",
+            "\uD83D\uDE0A", "\uD83D\uDE0D", "\uD83D\uDE18", "\uD83D\uDE0E",
+            "\uD83E\uDD14", "\uD83D\uDE05", "\uD83D\uDE2D", "\uD83D\uDE21",
+            "\uD83D\uDC4D", "\uD83D\uDC4E", "\uD83D\uDC4F", "\uD83D\uDE4F",
+            "\uD83D\uDD25", "\uD83C\uDF89", "\u2764\uFE0F", "\uD83D\uDC94",
+            "\uD83D\uDE34", "\uD83E\uDD2F", "\uD83D\uDE4C", "\uD83D\uDCAF",
+            "\u2705", "\u274C", "\u2B50", "\u2615",
+            "\uD83C\uDF55", "\uD83C\uDFB5", "\uD83D\uDE80", "\uD83C\uDF19"
+        )
     }
 
     private var mode: Int = MODE_TEXT
@@ -34,17 +72,23 @@ class KeyGuardKeyboard(private val context: Context) {
     private var capsLock: Boolean = false
     private var passwordMode: Boolean = false
 
+    /** Shown on the space bar, the way Gboard labels it with the input language. */
+    private var spaceLabel: String = "English"
+
     /**
      * Represents a single keyboard key.
      * @param code Key code (ASCII or custom keycode)
      * @param label Display text on the key
      * @param hintLabel Small hint text (for phone keypad letters)
-     * @param width Relative width multiplier (1 = standard key width)
+     * @param width Width in key units (1 = one letter key; a 1.5-unit key also
+     *   covers the half gap it spans, so ten units always fill the row)
      * @param isRepeatable Whether key repeats when held
      * @param isSticky Whether key toggles state (like Shift)
      * @param isModifier Whether key is a modifier key
      * @param row Zero-based row index used by the view for layout and hit testing
      * @param isActive Whether the key's modifier state is currently on (shift, caps lock)
+     * @param isCapsLock Whether shift is locked on, so the view can draw the locked glyph
+     * @param text Text this key commits when it is not a single code (emoji)
      */
     data class Key(
         val code: Int,
@@ -55,7 +99,9 @@ class KeyGuardKeyboard(private val context: Context) {
         val isSticky: Boolean = false,
         val isModifier: Boolean = false,
         val row: Int = 0,
-        val isActive: Boolean = false
+        val isActive: Boolean = false,
+        val isCapsLock: Boolean = false,
+        val text: String = ""
     )
 
     private var keys: MutableList<Key> = mutableListOf()
@@ -77,6 +123,15 @@ class KeyGuardKeyboard(private val context: Context) {
     }
 
     fun getMode(): Int = mode
+
+    /** The label drawn on the space bar. */
+    fun getSpaceLabel(): String = spaceLabel
+
+    fun setSpaceLabel(label: String) {
+        if (label.isEmpty() || label == spaceLabel) return
+        spaceLabel = label
+        if (mode == MODE_TEXT || mode == MODE_SYMBOLS || mode == MODE_EMOJI) buildKeys()
+    }
 
     /**
      * Toggle shift state.
@@ -117,6 +172,7 @@ class KeyGuardKeyboard(private val context: Context) {
         mode = when (mode) {
             MODE_TEXT -> MODE_SYMBOLS
             MODE_SYMBOLS -> MODE_TEXT
+            MODE_EMOJI -> MODE_TEXT
             else -> MODE_TEXT
         }
         buildKeys()
@@ -134,6 +190,7 @@ class KeyGuardKeyboard(private val context: Context) {
         when (mode) {
             MODE_TEXT -> buildQwertyKeys()
             MODE_SYMBOLS -> buildSymbolKeys()
+            MODE_EMOJI -> buildEmojiKeys()
             MODE_NUMERIC -> buildNumericKeys()
             MODE_PHONE -> buildPhoneKeys()
             else -> buildQwertyKeys()
@@ -141,26 +198,127 @@ class KeyGuardKeyboard(private val context: Context) {
     }
 
     /**
-     * Build QWERTY keyboard layout with proper row structure.
-     * Each row is tracked separately for proper rendering.
+     * Build the QWERTY layout, five rows deep like the reference:
+     * digits, three letter rows, and the bottom row.
      */
     private fun buildQwertyKeys() {
-        var currentRow = 0
         val upper = isShifted()
+
+        // Row 0: 1 2 3 4 5 6 7 8 9 0
+        for (digit in DIGITS) {
+            keys.add(Key(code = digit.code, label = digit.toString(), row = 0))
+        }
 
         // Row 1: Q W E R T Y U I O P (10 keys)
         for (char in ROW_1) {
-            keys.add(Key(code = char.code, label = charLabel(char, upper), row = currentRow))
+            keys.add(Key(code = char.code, label = charLabel(char, upper), row = 1))
         }
-        currentRow++
 
         // Row 2: A S D F G H J K L (9 keys)
         for (char in ROW_2) {
-            keys.add(Key(code = char.code, label = charLabel(char, upper), row = currentRow))
+            keys.add(Key(code = char.code, label = charLabel(char, upper), row = 2))
         }
-        currentRow++
 
         // Row 3: Shift Z X C V B N M Delete
+        addShiftKey(row = 3)
+        for (char in ROW_3) {
+            keys.add(Key(code = char.code, label = charLabel(char, upper), row = 3))
+        }
+        addDeleteKey(row = 3, width = 1.5f)
+
+        // Row 4: ?123 , emoji Space . Enter
+        addBottomRow()
+    }
+
+    /**
+     * Build the symbols layout. Five rows, so switching pages never changes the
+     * keyboard's height.
+     */
+    private fun buildSymbolKeys() {
+        for (digit in DIGITS) {
+            keys.add(Key(code = digit.code, label = digit.toString(), row = 0))
+        }
+
+        for (symbol in listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")) {
+            keys.add(Key(code = symbol[0].code, label = symbol, row = 1))
+        }
+
+        for (symbol in listOf("*", "\"", "'", ":", ";", "!", "?", "\\", "|", "~")) {
+            keys.add(Key(code = symbol[0].code, label = symbol, row = 2))
+        }
+
+        // =\< opens the deeper symbols; brackets and the rest sit beside it.
+        keys.add(Key(code = 61, label = "=\\<", width = 1.5f, isModifier = true, row = 3))
+        for (symbol in listOf("[", "]", "{", "}", "<", ">", "^")) {
+            keys.add(Key(code = symbol[0].code, label = symbol, row = 3))
+        }
+        addDeleteKey(row = 3, width = 1.5f)
+
+        addBottomRow()
+    }
+
+    /**
+     * Build the emoji panel: a grid of eight columns, plus the usual bottom row.
+     */
+    private fun buildEmojiKeys() {
+        val columns = 8
+        val unit = ROW_UNITS / columns
+        EMOJI.forEachIndexed { index, emoji ->
+            keys.add(
+                Key(
+                    code = EMOJI_CODE_BASE - index,
+                    label = emoji,
+                    width = unit,
+                    row = index / columns,
+                    text = emoji
+                )
+            )
+        }
+
+        val lastRow = (EMOJI.size + columns - 1) / columns
+        keys.add(Key(code = KEYCODE_MODE_CHANGE, label = "ABC", width = 1.5f, isModifier = true, row = lastRow))
+        keys.add(Key(code = 44, label = ",", width = 1f, row = lastRow))
+        keys.add(Key(code = KEYCODE_SPACE, label = spaceLabel, width = 5f, row = lastRow))
+        keys.add(Key(code = 46, label = ".", width = 1f, row = lastRow))
+        addDeleteKey(row = lastRow, width = 1.5f)
+    }
+
+    /** `?123 , emoji space . enter`, the same row on every text page. */
+    private fun addBottomRow() {
+        val row = 4
+        keys.add(
+            Key(
+                code = KEYCODE_MODE_CHANGE,
+                label = if (mode == MODE_SYMBOLS) "ABC" else "?123",
+                width = 1.5f,
+                isModifier = true,
+                row = row
+            )
+        )
+        keys.add(Key(code = 44, label = ",", width = 1f, row = row))
+        keys.add(
+            Key(
+                code = KEYCODE_EMOJI,
+                label = "",
+                width = 1f,
+                isModifier = true,
+                row = row
+            )
+        )
+        keys.add(Key(code = KEYCODE_SPACE, label = spaceLabel, width = 4f, row = row))
+        keys.add(Key(code = 46, label = ".", width = 1f, row = row))
+        keys.add(
+            Key(
+                code = KEYCODE_ENTER,
+                label = "↵",
+                width = 1.5f,
+                isModifier = true,
+                row = row
+            )
+        )
+    }
+
+    private fun addShiftKey(row: Int) {
         keys.add(
             Key(
                 code = KEYCODE_SHIFT,
@@ -168,110 +326,31 @@ class KeyGuardKeyboard(private val context: Context) {
                 width = 1.5f,
                 isSticky = true,
                 isModifier = true,
-                row = currentRow,
-                isActive = isShifted()
-            )
-        )
-
-        for (char in ROW_3) {
-            keys.add(Key(code = char.code, label = charLabel(char, upper), row = currentRow))
-        }
-
-        keys.add(
-            Key(
-                code = KEYCODE_DELETE,
-                label = "⌫",
-                width = 1.5f,
-                isRepeatable = true,
-                row = currentRow
-            )
-        )
-        currentRow++
-
-        // Row 4: ?123 , Space . Enter
-        keys.add(
-            Key(
-                code = KEYCODE_MODE_CHANGE,
-                label = "?123",
-                width = 1.5f,
-                isModifier = true,
-                row = currentRow
-            )
-        )
-        keys.add(Key(code = 44, label = ",", width = 1f, row = currentRow))
-        keys.add(Key(code = KEYCODE_SPACE, label = "space", width = 4f, row = currentRow))
-        keys.add(Key(code = 46, label = ".", width = 1f, row = currentRow))
-        keys.add(
-            Key(
-                code = KEYCODE_ENTER,
-                label = "↵",
-                width = 2.5f,
-                isModifier = true,
-                row = currentRow
+                row = row,
+                isActive = isShifted(),
+                isCapsLock = capsLock
             )
         )
     }
 
-    private fun charLabel(char: Char, upper: Boolean): String =
-        if (upper) char.uppercaseChar().toString() else char.lowercaseChar().toString()
+    private fun addDeleteKey(row: Int, width: Float) {
+        keys.add(
+            Key(
+                code = KEYCODE_DELETE,
+                label = "⌫",
+                width = width,
+                isRepeatable = true,
+                row = row
+            )
+        )
+    }
 
     /**
-     * Build symbols keyboard layout.
+     * Letter labels follow the shift state the way the reference keyboard's do:
+     * lowercase while shift is off, uppercase while shift or caps lock is on.
      */
-    private fun buildSymbolKeys() {
-        var currentRow = 0
-
-        // Row 1: 1 2 3 4 5 6 7 8 9 0
-        for (symbol in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")) {
-            keys.add(Key(code = symbol[0].code, label = symbol, row = currentRow))
-        }
-        currentRow++
-
-        // Row 2: @ # $ % & * - + ( )
-        for (symbol in listOf("@", "#", "$", "%", "&", "*", "-", "+", "(", ")")) {
-            keys.add(Key(code = symbol[0].code, label = symbol, row = currentRow))
-        }
-        currentRow++
-
-        // Row 3: ! " ' : ; / ? _ = \ plus backspace.
-        // Eleven keys share the ten-unit grid, so the symbols are 0.9 units wide.
-        for (symbol in listOf("!", "\"", "'", ":", ";", "/", "?", "_", "=", "\\")) {
-            keys.add(Key(code = symbol[0].code, label = symbol, width = 0.9f, row = currentRow))
-        }
-        keys.add(
-            Key(
-                code = KEYCODE_DELETE,
-                label = "⌫",
-                width = 1f,
-                isRepeatable = true,
-                row = currentRow
-            )
-        )
-        currentRow++
-
-        // Row 4: ABC , Space . Enter
-        keys.add(
-            Key(
-                code = KEYCODE_MODE_CHANGE,
-                label = "ABC",
-                width = 1.5f,
-                isModifier = true,
-                row = currentRow
-            )
-        )
-        keys.add(Key(code = 44, label = ",", width = 1f, row = currentRow))
-        keys.add(Key(code = KEYCODE_SPACE, label = "space", width = 4f, row = currentRow))
-        keys.add(Key(code = 46, label = ".", width = 1f, row = currentRow))
-        keys.add(
-            Key(
-                code = KEYCODE_ENTER,
-                label = "↵",
-                width = 2.5f,
-                isModifier = true,
-                row = currentRow
-            )
-        )
-    }
+    private fun charLabel(char: Char, upper: Boolean): String =
+        if (upper) char.uppercaseChar().toString() else char.lowercaseChar().toString()
 
     /**
      * Build numeric-only keyboard.
@@ -287,15 +366,7 @@ class KeyGuardKeyboard(private val context: Context) {
         // Row 4: . 0 ⌫
         keys.add(Key(code = 46, label = ".", width = 1f, row = currentRow))
         keys.add(Key(code = 48, label = "0", width = 1f, row = currentRow))
-        keys.add(
-            Key(
-                code = KEYCODE_DELETE,
-                label = "⌫",
-                width = 1f,
-                isRepeatable = true,
-                row = currentRow
-            )
-        )
+        addDeleteKey(row = currentRow, width = 1f)
     }
 
     /**
@@ -326,14 +397,6 @@ class KeyGuardKeyboard(private val context: Context) {
         currentRow++
 
         // Row 5: Backspace
-        keys.add(
-            Key(
-                code = KEYCODE_DELETE,
-                label = "⌫",
-                width = 1f,
-                isRepeatable = true,
-                row = currentRow
-            )
-        )
+        addDeleteKey(row = currentRow, width = 1f)
     }
 }

@@ -1,5 +1,6 @@
 package com.keyguard.keyboard.keyboard
 
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
 import android.util.Log
@@ -8,7 +9,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.keyguard.keyboard.MainActivity
 import com.keyguard.keyboard.R
+import java.util.Locale
 
 /**
  * Main Input Method Service for KeyGuard keyboard.
@@ -33,7 +36,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-        keyboard = KeyGuardKeyboard(this)
+        keyboard = KeyGuardKeyboard(this).also { it.setSpaceLabel(spaceBarLabel()) }
         try {
             suggestionEngine = SuggestionEngine(this).also { it.warmUp() }
         } catch (e: Exception) {
@@ -130,7 +133,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         when (inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER -> kb.setMode(KeyGuardKeyboard.MODE_NUMERIC)
             InputType.TYPE_CLASS_PHONE -> kb.setMode(KeyGuardKeyboard.MODE_PHONE)
-            else -> kb.setMode(KeyGuardKeyboard.MODE_TEXT)
+            // An open emoji panel is the person's choice, not a property of the
+            // field, so a new editor keeps it; everything else starts on letters.
+            else -> if (kb.getMode() != KeyGuardKeyboard.MODE_EMOJI) {
+                kb.setMode(KeyGuardKeyboard.MODE_TEXT)
+            }
         }
 
         keyboardView?.updateKeyboard()
@@ -155,8 +162,53 @@ class KeyGuardInputMethodService : InputMethodService() {
                 keyboardView?.updateKeyboard()
             }
             KeyGuardKeyboard.KEYCODE_SPACE -> handleSpace()
+            KeyGuardKeyboard.KEYCODE_EMOJI -> toggleEmojiMode(kb)
+            KeyGuardKeyboard.KEYCODE_SETTINGS -> openSettings()
+            KeyGuardKeyboard.KEYCODE_HIDE -> requestHideSelf(0)
             else -> commitCharacter(kb, code)
         }
+    }
+
+    /** The emoji key opens the emoji panel, and closes it again. */
+    private fun toggleEmojiMode(kb: KeyGuardKeyboard) {
+        if (kb.getMode() == KeyGuardKeyboard.MODE_EMOJI) {
+            kb.setMode(KeyGuardKeyboard.MODE_TEXT)
+        } else {
+            kb.setMode(KeyGuardKeyboard.MODE_EMOJI)
+        }
+        keyboardView?.updateKeyboard()
+        keyboardView?.clearSuggestions()
+    }
+
+    /**
+     * Open KeyGuard's own settings from the toolbar.
+     *
+     * An input method has no task of its own, so the activity needs
+     * FLAG_ACTIVITY_NEW_TASK; without it startActivity throws.
+     */
+    private fun openSettings() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not open KeyGuard settings", e)
+        }
+    }
+
+    /**
+     * The space bar carries the input language, the way the reference keyboard
+     * labels it, instead of a generic "space".
+     */
+    private fun spaceBarLabel(): String {
+        val language = try {
+            Locale.getDefault().getDisplayLanguage(Locale.getDefault())
+        } catch (e: Exception) {
+            ""
+        }
+        if (language.isEmpty() || language == "und") return "space"
+        return language.replaceFirstChar { it.uppercaseChar() }
     }
 
     private fun commitCharacter(kb: KeyGuardKeyboard, code: Int) {

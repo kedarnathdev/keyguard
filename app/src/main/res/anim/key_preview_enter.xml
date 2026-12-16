@@ -2,13 +2,13 @@
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:interpolator="@android:interpolator/decelerate_quint">
     <alpha
-        android:duration="90"
+        android:duration="60"
         android:fromAlpha="0.0"
         android:toAlpha="1.0" />
     <scale
-        android:duration="90"
-        android:fromXScale="0.82"
-        android:fromYScale="0.82"
+        android:duration="60"
+        android:fromXScale="0.90"
+        android:fromYScale="0.90"
         android:pivotX="50%"
         android:pivotY="100%"
         android:toXScale="1.0"

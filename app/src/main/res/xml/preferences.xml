@@ -34,6 +34,20 @@
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
     
+    <PreferenceCategory
+        android:title="@string/settings_keyboard_section"
+        app:iconSpaceReserved="false">
+
+        <ListPreference
+            android:key="keyboard_theme"
+            android:title="@string/settings_keyboard_theme"
+            android:entries="@array/keyboard_theme_entries"
+            android:entryValues="@array/keyboard_theme_values"
+            android:defaultValue="system"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory 
         android:title="@string/settings_text_input"
         app:iconSpaceReserved="false">
