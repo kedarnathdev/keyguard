@@ -81,6 +81,7 @@ lint/outputs/
 lint/tmp/
 
 # Secrets
+keystore.properties
 secrets.properties
 *.keystore
 *.jks

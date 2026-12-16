@@ -1,114 +1,94 @@
 package com.keyguard.keyboard
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
 
 /**
  * Main activity for KeyGuard keyboard.
- * Handles onboarding flow and settings management.
+ *
+ * Shows setup state and the settings screen. It never opens system settings on
+ * its own: the old version called startActivity(ACTION_INPUT_METHOD_SETTINGS)
+ * from onCreate and onResume, so pressing Back out of system settings bounced
+ * straight back into it and the settings screen was unreachable.
  */
 class MainActivity : AppCompatActivity() {
-    
-    companion object {
-        private const val PREFS_NAME = "keyguard_prefs"
-        private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
-        private const val KEY_IS_ENABLED = "is_enabled"
-        private const val KEY_IS_SELECTED = "is_selected"
-    }
-    
+
+    private lateinit var statusTitle: TextView
+    private lateinit var statusMessage: TextView
+    private lateinit var enableButton: Button
+    private lateinit var selectButton: Button
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        
-        checkKeyboardStatus()
+
+        statusTitle = findViewById(R.id.status_title)
+        statusMessage = findViewById(R.id.status_message)
+        enableButton = findViewById(R.id.button_enable)
+        selectButton = findViewById(R.id.button_select)
+
+        enableButton.setOnClickListener { openInputMethodSettings() }
+        selectButton.setOnClickListener { showInputMethodPicker() }
+
+        if (savedInstanceState == null) {
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.container, SettingsFragment())
+                .commitNow()
+        }
+
+        refreshStatus()
     }
-    
+
     override fun onResume() {
         super.onResume()
-        // Re-check status when returning from settings
-        checkKeyboardStatus()
+        refreshStatus()
     }
-    
-    /**
-     * Check if keyboard is enabled and selected, show appropriate screen.
-     */
-    private fun checkKeyboardStatus() {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        
-        val isEnabled = imm.enabledInputMethodList.any { 
-            it.packageName == packageName 
-        }
-        
-        val isSelected = isKeyboardSelected()
-        
-        when {
-            !isEnabled -> {
-                // Show enable keyboard screen
-                showEnableKeyboardPrompt()
-            }
-            !isSelected -> {
-                // Show select keyboard screen
-                showSelectKeyboardPrompt()
-            }
-            else -> {
-                // Show settings
-                showSettings()
-            }
-        }
+
+    private fun inputMethodManager(): InputMethodManager? =
+        getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+
+    private fun isKeyboardEnabled(): Boolean =
+        inputMethodManager()?.enabledInputMethodList?.any { it.packageName == packageName } == true
+
+    private fun isKeyboardSelected(): Boolean = try {
+        val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        current != null && current.startsWith("$packageName/")
+    } catch (e: Exception) {
+        false
     }
-    
-    /**
-     * Open system settings to enable the keyboard.
-     */
-    private fun showEnableKeyboardPrompt() {
+
+    private fun refreshStatus() {
+        val enabled = isKeyboardEnabled()
+        val selected = enabled && isKeyboardSelected()
+
+        statusTitle.setText(if (selected) R.string.setup_all_set else R.string.setup_title)
+        statusMessage.setText(
+            when {
+                !enabled -> R.string.setup_status_disabled
+                !selected -> R.string.setup_status_not_selected
+                else -> R.string.setup_status_ready
+            }
+        )
+
+        enableButton.visibility = if (enabled) View.GONE else View.VISIBLE
+        selectButton.visibility = if (selected || !enabled) View.GONE else View.VISIBLE
+    }
+
+    private fun openInputMethodSettings() {
         try {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         } catch (e: Exception) {
-            // Handle case where settings activity doesn't exist
-            e.printStackTrace()
+            statusMessage.setText(R.string.setup_settings_unavailable)
         }
     }
-    
-    /**
-     * Show system input method picker.
-     */
-    private fun showSelectKeyboardPrompt() {
-        try {
-            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showInputMethodPicker()
-        } catch (e: Exception) {
-            // Handle potential errors
-            e.printStackTrace()
-        }
-    }
-    
-    /**
-     * Check if KeyGuard is the currently selected keyboard.
-     */
-    private fun isKeyboardSelected(): Boolean {
-        return try {
-            val defaultInputMethod = Settings.Secure.getString(
-                contentResolver,
-                Settings.Secure.DEFAULT_INPUT_METHOD
-            )
-            defaultInputMethod?.contains(packageName) == true
-        } catch (e: Exception) {
-            false
-        }
-    }
-    
-    /**
-     * Show the settings fragment.
-     */
-    private fun showSettings() {
-        supportFragmentManager
-            .beginTransaction()
-            .replace(R.id.container, SettingsFragment())
-            .commit()
+
+    private fun showInputMethodPicker() {
+        inputMethodManager()?.showInputMethodPicker()
     }
 }

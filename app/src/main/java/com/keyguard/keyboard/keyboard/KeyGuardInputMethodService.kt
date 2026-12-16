@@ -1,316 +1,314 @@
 package com.keyguard.keyboard.keyboard
 
-import android.content.Context
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
-import android.text.TextUtils
-import android.view.KeyEvent
+import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
-import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.keyguard.keyboard.R
 
 /**
  * Main Input Method Service for KeyGuard keyboard.
  * Handles keyboard lifecycle, input processing, and text manipulation.
+ *
+ * State is nullable rather than lateinit so a partially failed start degrades
+ * instead of throwing from onStartInput/onDestroy.
  */
 class KeyGuardInputMethodService : InputMethodService() {
-    
-    private lateinit var keyboardView: KeyGuardKeyboardView
-    private lateinit var keyboard: KeyGuardKeyboard
-    private lateinit var suggestionEngine: SuggestionEngine
-    private lateinit var autocorrectEngine: AutocorrectEngine
-    
-    private var currentWord = StringBuilder()
-    private var lastTextBeforeCursor = ""
-    
+
+    private var keyboard: KeyGuardKeyboard? = null
+    private var keyboardView: KeyGuardKeyboardView? = null
+    private var suggestionEngine: SuggestionEngine? = null
+    private var autocorrectEngine: AutocorrectEngine? = null
+
+    private val currentWord = StringBuilder()
+
+    /** Set from the editor on every start; blocks learning, suggestions and autocorrect. */
+    private var mustNotLearn = false
+    private var mustNotSuggest = false
+    private var mustNotAutocorrect = false
+
     override fun onCreate() {
         super.onCreate()
+        keyboard = KeyGuardKeyboard(this)
         try {
-            keyboard = KeyGuardKeyboard(this)
-            suggestionEngine = SuggestionEngine(this)
+            suggestionEngine = SuggestionEngine(this).also { it.warmUp() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Suggestion engine unavailable; continuing without suggestions", e)
+        }
+        try {
             autocorrectEngine = AutocorrectEngine(this)
         } catch (e: Exception) {
-            // Log but don't crash - create minimal working state
-            e.printStackTrace()
+            Log.e(TAG, "Autocorrect engine unavailable", e)
         }
     }
-    
+
     override fun onDestroy() {
+        keyboardView?.dismissPreview()
+        suggestionEngine?.destroy()
+        suggestionEngine = null
         super.onDestroy()
-        suggestionEngine.destroy()
     }
-    
+
     override fun onCreateInputView(): View {
+        val kb = keyboard
+        if (kb == null) {
+            Log.e(TAG, "Keyboard model missing; returning fallback view")
+            return fallbackView()
+        }
+
         return try {
-            keyboardView = KeyGuardKeyboardView(this)
-            keyboardView.setKeyboard(keyboard)
-            keyboardView.setSuggestionEngine(suggestionEngine)
-            keyboardView
+            val view = KeyGuardKeyboardView(this)
+            view.setKeyboard(kb)
+            suggestionEngine?.let { view.setSuggestionEngine(it) }
+            keyboardView = view
+            view
         } catch (e: Exception) {
-            e.printStackTrace()
-            // Return a simple view to avoid crash
-            View(this)
+            Log.e(TAG, "Failed to build keyboard view", e)
+            fallbackView()
         }
     }
-    
-    override fun onCreateCandidatesView(): View? {
-        // We handle suggestions in our custom keyboard view
-        return null
+
+    /**
+     * A visible message beats a blank input area: a blank view looks exactly
+     * like "the keyboard installed but does nothing".
+     */
+    private fun fallbackView(): View {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
+        }
+        layout.addView(
+            TextView(this).apply {
+                text = getString(R.string.keyboard_start_failed)
+                textSize = 16f
+            }
+        )
+        return layout
     }
-    
+
+    override fun onCreateCandidatesView(): View? = null
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        
-        // Reset state
         currentWord.clear()
-        
-        // Safety check
-        if (!::keyboard.isInitialized || !::keyboardView.isInitialized) {
-            return
+        applyEditorState(attribute)
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        currentWord.clear()
+        applyEditorState(info)
+        keyboardView?.updateKeyboard()
+        keyboardView?.clearSuggestions()
+    }
+
+    override fun onFinishInput() {
+        currentWord.clear()
+        keyboardView?.clearSuggestions()
+        keyboardView?.dismissPreview()
+        super.onFinishInput()
+    }
+
+    /**
+     * Read the editor's flags and put the keyboard into the right mode.
+     * Runs for every editor, including the first one before the view exists.
+     */
+    private fun applyEditorState(info: EditorInfo?) {
+        val kb = keyboard ?: return
+        val inputType = info?.inputType ?: (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL)
+        val imeOptions = info?.imeOptions ?: EditorInfo.IME_ACTION_NONE
+
+        mustNotLearn = InputPolicies.mustNotLearn(inputType, imeOptions)
+        mustNotSuggest = InputPolicies.mustNotSuggest(inputType, imeOptions)
+        mustNotAutocorrect = InputPolicies.mustNotAutocorrect(inputType, imeOptions)
+        kb.setPasswordMode(InputPolicies.isPassword(inputType))
+
+        when (inputType and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_NUMBER -> kb.setMode(KeyGuardKeyboard.MODE_NUMERIC)
+            InputType.TYPE_CLASS_PHONE -> kb.setMode(KeyGuardKeyboard.MODE_PHONE)
+            else -> kb.setMode(KeyGuardKeyboard.MODE_TEXT)
         }
-        
-        // Detect input type and adjust keyboard accordingly
-        attribute?.let { info ->
-            val inputType = info.inputType and InputType.TYPE_MASK_CLASS
-            
-            when (inputType) {
-                InputType.TYPE_CLASS_NUMBER -> {
-                    keyboard.setMode(KeyGuardKeyboard.MODE_NUMERIC)
-                }
-                InputType.TYPE_CLASS_PHONE -> {
-                    keyboard.setMode(KeyGuardKeyboard.MODE_PHONE)
-                }
-                InputType.TYPE_CLASS_TEXT -> {
-                    keyboard.setMode(KeyGuardKeyboard.MODE_TEXT)
-                    
-                    // Check for password fields - disable suggestions for security
-                    val isPassword = (info.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0) ||
-                                    (info.inputType and InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD != 0)
-                    keyboard.setPasswordMode(isPassword)
-                }
-                else -> {
-                    keyboard.setMode(KeyGuardKeyboard.MODE_TEXT)
-                }
-            }
-        }
-        
-        keyboardView.updateKeyboard()
+
+        keyboardView?.updateKeyboard()
     }
-    
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        return super.onKeyDown(keyCode, event)
-    }
-    
-    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        return super.onKeyUp(keyCode, event)
-    }
-    
+
     /**
      * Handle key press from keyboard view.
      */
     fun onKey(code: Int) {
-        val ic = currentInputConnection ?: return
-        
-        if (!::keyboard.isInitialized) return
-        
+        if (currentInputConnection == null) return
+        val kb = keyboard ?: return
+
         when (code) {
-            KeyGuardKeyboard.KEYCODE_DELETE -> {
-                handleBackspace()
-            }
+            KeyGuardKeyboard.KEYCODE_DELETE -> handleBackspace()
             KeyGuardKeyboard.KEYCODE_SHIFT -> {
-                keyboard.toggleShift()
-                if (::keyboardView.isInitialized) {
-                    keyboardView.updateKeyboard()
-                }
+                kb.toggleShift()
+                keyboardView?.updateKeyboard()
             }
-            KeyGuardKeyboard.KEYCODE_ENTER -> {
-                handleEnter()
-            }
+            KeyGuardKeyboard.KEYCODE_ENTER -> handleEnter()
             KeyGuardKeyboard.KEYCODE_MODE_CHANGE -> {
-                keyboard.toggleMode()
-                if (::keyboardView.isInitialized) {
-                    keyboardView.updateKeyboard()
-                }
+                kb.toggleMode()
+                keyboardView?.updateKeyboard()
             }
-            KeyGuardKeyboard.KEYCODE_SPACE -> {
-                handleSpace()
-            }
-            else -> {
-                if (code in 32..122) {
-                    val text = if (keyboard.isShifted()) {
-                        code.toChar().uppercaseChar().toString()
-                    } else {
-                        code.toChar().lowercaseChar().toString()
-                    }
-                    
-                    ic.commitText(text, 1)
-                    currentWord.append(text.lowercase())
-                    
-                    // Reset shift after typing
-                    keyboard.resetShift()
-                    
-                    // Update suggestions
-                    updateSuggestions()
-                    
-                    playKeyClick(code)
-                }
-            }
+            KeyGuardKeyboard.KEYCODE_SPACE -> handleSpace()
+            else -> commitCharacter(kb, code)
         }
     }
-    
+
+    private fun commitCharacter(kb: KeyGuardKeyboard, code: Int) {
+        val ic = currentInputConnection ?: return
+
+        // Letters are stored as uppercase codes, so the case is decided here.
+        val text = InputPolicies.textToCommit(code, kb.isShifted()) ?: return
+        val char = code.toChar()
+
+        commitText(ic, text)
+
+        if (char.isLetter()) {
+            currentWord.append(char.lowercaseChar())
+            kb.resetShift()
+            keyboardView?.updateKeyboard()
+            updateSuggestions()
+        } else if (char.isWhitespace() || char in WORD_BREAK_CHARS) {
+            currentWord.clear()
+            keyboardView?.clearSuggestions()
+        }
+    }
+
     /**
      * Handle suggestion selection.
      */
     fun onSuggestionSelected(suggestion: String) {
         val ic = currentInputConnection ?: return
-        
-        // Delete the current word
-        if (currentWord.isNotEmpty()) {
-            ic.deleteSurroundingText(currentWord.length, 0)
-        }
-        
-        // Insert the suggestion
-        ic.commitText(suggestion, 1)
-        
-        // Clear current word tracking
+
+        replaceBefore(ic, currentWord.length, suggestion)
         currentWord.clear()
-        
-        // Update UI
-        if (::keyboardView.isInitialized) {
-            keyboardView.clearSuggestions()
-        }
+        keyboardView?.clearSuggestions()
     }
-    
+
     fun onText(text: CharSequence) {
         currentInputConnection?.commitText(text, 1)
     }
-    
+
     /**
-     * Play haptic feedback on key press.
+     * Commit text, retrying once on a fresh connection.
+     *
+     * The input connection can be replaced under the keyboard mid-burst, and
+     * commitText on the stale one returns false and drops the character.
      */
-    private fun playKeyClick(code: Int) {
-        if (::keyboardView.isInitialized) {
-            keyboardView.performHapticFeedback(
-                android.view.HapticFeedbackConstants.KEYBOARD_TAP,
-                android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-            )
+    private fun commitText(ic: InputConnection, text: CharSequence): Boolean {
+        if (ic.commitText(text, 1)) return true
+        val fresh = currentInputConnection
+        return fresh != null && fresh !== ic && fresh.commitText(text, 1)
+    }
+
+    /**
+     * Replace the word before the caret.
+     *
+     * The delete and the insert are wrapped in a batch edit so the editor
+     * applies them as one change. Sent loose, a fast typist's next character
+     * can land between the two and be eaten by the delete.
+     */
+    private fun replaceBefore(ic: InputConnection, length: Int, replacement: CharSequence) {
+        ic.beginBatchEdit()
+        try {
+            if (length > 0) ic.deleteSurroundingText(length, 0)
+            commitText(ic, replacement)
+        } finally {
+            ic.endBatchEdit()
         }
     }
-    
+
     /**
      * Handle backspace key.
      */
     fun handleBackspace() {
         val ic = currentInputConnection ?: return
-        
-        // Delete character
+
         ic.deleteSurroundingText(1, 0)
-        
-        // Update current word tracking
+
         if (currentWord.isNotEmpty()) {
             currentWord.deleteCharAt(currentWord.length - 1)
             updateSuggestions()
         } else {
-            if (::keyboardView.isInitialized) {
-                keyboardView.clearSuggestions()
-            }
+            keyboardView?.clearSuggestions()
         }
-        
-        playKeyClick(KeyGuardKeyboard.KEYCODE_DELETE)
     }
-    
+
     /**
      * Handle space key with autocorrect.
      */
     fun handleSpace() {
         val ic = currentInputConnection ?: return
-        
-        // Try autocorrect on current word
-        if (currentWord.isNotEmpty() && ::suggestionEngine.isInitialized && ::autocorrectEngine.isInitialized) {
-            val correction = autocorrectEngine.getCorrection(currentWord.toString())
+
+        if (!mustNotLearn && !mustNotAutocorrect && currentWord.isNotEmpty()) {
+            val word = currentWord.toString()
+            val correction = autocorrectEngine?.getCorrection(word)
             if (correction != null) {
-                // Replace word with correction
-                ic.deleteSurroundingText(currentWord.length, 0)
-                ic.commitText(correction, 1)
-                
-                // Learn the corrected word
-                suggestionEngine.learnWord(correction)
+                replaceBefore(ic, word.length, correction)
+                suggestionEngine?.learnWord(correction)
             } else {
-                // Learn the current word
-                suggestionEngine.learnWord(currentWord.toString())
+                suggestionEngine?.learnWord(word)
             }
         }
-        
+
         ic.commitText(" ", 1)
         currentWord.clear()
-        if (::keyboardView.isInitialized) {
-            keyboardView.clearSuggestions()
-        }
-        
-        playKeyClick(KeyGuardKeyboard.KEYCODE_SPACE)
+        keyboardView?.clearSuggestions()
     }
-    
+
     /**
-     * Handle enter key based on editor action.
+     * Handle enter key based on the editor's declared action.
      */
     fun handleEnter() {
         val ic = currentInputConnection ?: return
-        val action = currentInputEditorInfo?.imeOptions ?: 0
-        
-        // Learn current word before enter
-        if (currentWord.isNotEmpty() && ::suggestionEngine.isInitialized) {
-            suggestionEngine.learnWord(currentWord.toString())
-            currentWord.clear()
+
+        if (!mustNotLearn && currentWord.isNotEmpty()) {
+            suggestionEngine?.learnWord(currentWord.toString())
         }
-        
-        when {
-            action and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0 -> {
-                ic.commitText("\n", 1)
-            }
-            action and EditorInfo.IME_ACTION_GO != 0 -> {
-                ic.performEditorAction(EditorInfo.IME_ACTION_GO)
-            }
-            action and EditorInfo.IME_ACTION_SEARCH != 0 -> {
-                ic.performEditorAction(EditorInfo.IME_ACTION_SEARCH)
-            }
-            action and EditorInfo.IME_ACTION_SEND != 0 -> {
-                ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
-            }
-            action and EditorInfo.IME_ACTION_DONE != 0 -> {
-                ic.performEditorAction(EditorInfo.IME_ACTION_DONE)
-            }
-            else -> {
-                ic.commitText("\n", 1)
-            }
+        currentWord.clear()
+
+        val info = currentInputEditorInfo
+        val action = InputPolicies.resolveEnterAction(
+            info?.imeOptions ?: EditorInfo.IME_ACTION_NONE,
+            info?.inputType ?: InputType.TYPE_CLASS_TEXT
+        )
+
+        if (action == InputPolicies.ACTION_NEWLINE) {
+            ic.commitText("\n", 1)
+        } else {
+            ic.performEditorAction(action)
         }
-        
-        if (::keyboardView.isInitialized) {
-            keyboardView.clearSuggestions()
-        }
-        playKeyClick(KeyGuardKeyboard.KEYCODE_ENTER)
+
+        keyboardView?.clearSuggestions()
     }
-    
+
     /**
-     * Update suggestions based on current word.
+     * Update suggestions based on the word being typed.
+     * The database lookup happens off the main thread; the dictionary matches
+     * are shown immediately.
      */
     private fun updateSuggestions() {
-        if (!::keyboardView.isInitialized || !::suggestionEngine.isInitialized) return
-        
-        if (currentWord.length >= 2) {
-            val suggestions = suggestionEngine.getSuggestions(currentWord.toString())
-            keyboardView.updateSuggestions(suggestions)
-        } else {
-            keyboardView.clearSuggestions()
+        val view = keyboardView ?: return
+        val engine = suggestionEngine
+
+        if (mustNotSuggest || engine == null || currentWord.length < MIN_PREFIX_LENGTH) {
+            view.clearSuggestions()
+            return
         }
+
+        // In-memory lookup: no storage read, so the bar updates on every
+        // keystroke without waiting and without flickering.
+        view.updateSuggestions(engine.suggestionsFor(currentWord.toString()))
     }
-    
-    /**
-     * Update keyboard state (called when configuration changes).
-     */
-    fun updateKeyboardState() {
-        if (::keyboardView.isInitialized) {
-            keyboardView.updateKeyboard()
-        }
+
+    companion object {
+        private const val TAG = "KeyGuardIME"
+        private const val MIN_PREFIX_LENGTH = 2
+        private val WORD_BREAK_CHARS = charArrayOf(',', '.', '!', '?', ';', ':')
     }
 }

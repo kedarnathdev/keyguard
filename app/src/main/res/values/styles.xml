@@ -4,8 +4,18 @@
         <item name="colorPrimary">@color/primary</item>
         <item name="colorPrimaryDark">@color/primary_dark</item>
         <item name="colorAccent">@color/accent</item>
+        <!-- PreferenceFragmentCompat requires the theme to supply preferenceTheme. -->
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
     </style>
     
+    <!-- Short pop-in for the key preview window. -->
+    <style name="KeyPreviewAnimation">
+        <item name="android:windowEnterAnimation">@anim/key_preview_enter</item>
+        <item name="android:windowExitAnimation">@anim/key_preview_exit</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <style name="Theme.KeyGuard.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>

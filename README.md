@@ -84,8 +84,11 @@ cd keyguard
 # Build debug APK
 ./gradlew assembleDebug
 
-# Run tests
-./gradlew test
+# Build release APK (app/build/outputs/apk/release/app-release.apk)
+./gradlew assembleRelease
+
+# Run the unit tests
+./gradlew testDebugUnitTest
 
 # Install on connected device
 ./gradlew installDebug
@@ -96,6 +99,41 @@ cd keyguard
 - JDK 17
 - Android SDK 34
 - Gradle 8.2
+
+### Signing
+
+Android will not install an unsigned APK, so the release build needs a key:
+
+- If `keystore.properties` exists at the repo root, `app-release.apk` is signed
+  with that key. The file is git-ignored; create it like this:
+
+  ```properties
+  storeFile=/absolute/path/to/release.jks
+  storePassword=...
+  keyAlias=...
+  keyPassword=...
+  ```
+
+  CI reads the same values from the `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+  `KEY_ALIAS` and `KEY_PASSWORD` repository secrets and writes the file itself.
+
+- Without a key, `assembleRelease` leaves the APK unsigned. It will not install,
+  and that is deliberate: a debug-signed build must never be published as a
+  release. For a throwaway local test build only, pass
+  `-PallowDebugSigning=true` to sign with the debug key:
+
+  ```bash
+  ./gradlew assembleRelease -PallowDebugSigning=true
+  ```
+
+- The `Build APK` workflow only builds and uploads the release APK when the
+  `KEYSTORE_BASE64` secret is set, and it fails if that APK turns out to be
+  signed with the Android debug key. The `Release APK` workflow refuses to
+  publish without a key.
+
+Pick one key before publishing: switching keys later means everyone has to
+uninstall and reinstall. Until a key exists, use the debug APK
+(`app-debug.apk`) to test on a device - it installs normally.
 
 ---
 

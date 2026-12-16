@@ -10,26 +10,24 @@ import com.keyguard.keyboard.data.entity.LearnedWord
 /**
  * Room database for KeyGuard keyboard.
  * Stores learned words and user dictionary for personalized suggestions.
+ *
+ * Version 2 adds the unique index on `learned_words.word`.
  */
 @Database(
     entities = [LearnedWord::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KeyGuardDatabase : RoomDatabase() {
-    
+
     abstract fun learnedWordDao(): LearnedWordDao
-    
+
     companion object {
         @Volatile
         private var INSTANCE: KeyGuardDatabase? = null
-        
+
         private const val DATABASE_NAME = "keyguard_database"
-        
-        /**
-         * Get database instance (singleton pattern).
-         * Creates the database if it doesn't exist.
-         */
+
         fun getDatabase(context: Context): KeyGuardDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -43,10 +41,7 @@ abstract class KeyGuardDatabase : RoomDatabase() {
                 instance
             }
         }
-        
-        /**
-         * Clear the database instance (for testing).
-         */
+
         fun clearInstance() {
             INSTANCE = null
         }
