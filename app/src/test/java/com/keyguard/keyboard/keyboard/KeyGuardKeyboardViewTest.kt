@@ -306,7 +306,8 @@ class KeyGuardKeyboardViewTest {
         view.onTouchEvent(down)
         down.recycle()
 
-        assertEquals("then", sink.committed.toString())
+        // A suggestion commits the whole word plus the space after it.
+        assertEquals("then ", sink.committed.toString())
         assertNull("a strip tap must not reach a key", view.findKeyAt(slot * 1.5f, stripY))
     }
 

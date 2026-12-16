@@ -39,8 +39,11 @@
     <string name="settings_key_sound">Key Sound</string>
     <string name="settings_key_popup">Key Popup</string>
     <string name="settings_autocorrect">Autocorrect</string>
+    <string name="settings_autocorrect_summary">Fixes a mistyped word when you press space. Press backspace straight after to put your word back</string>
     <string name="settings_suggestions">Word Suggestions</string>
+    <string name="settings_suggestions_summary">Completes the word you are typing and predicts the next one in the toolbar strip</string>
     <string name="settings_learn_new_words">Learn New Words</string>
+    <string name="settings_learn_new_words_summary">Adds the words you type to your own dictionary, on this device only</string>
     <string name="settings_text_input">Text Input</string>
     <string name="settings_privacy">Privacy</string>
     

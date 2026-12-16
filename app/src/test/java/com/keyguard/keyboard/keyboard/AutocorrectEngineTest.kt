@@ -25,7 +25,13 @@ class AutocorrectEngineTest {
             .thenReturn(mockPrefs)
         `when`(mockPrefs.getBoolean("autocorrect", true)).thenReturn(true)
         
-        autocorrectEngine = AutocorrectEngine(mockContext)
+        // A word list with the everyday words these tests type, since a mock
+        // Context has no resources to read the shipped list from.
+        val words = WordList.fromLines(
+            BuiltInDictionary.words.toList() +
+                listOf("world", "hello", "because", "separate", "received", "the", "and", "that")
+        )
+        autocorrectEngine = AutocorrectEngine(mockContext, words)
     }
     
     @Test

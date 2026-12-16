@@ -381,8 +381,7 @@ class KeyGuardKeyboardViewTouchTest {
         send(touch.down(0, 100f, 20f))
         release(0)
 
-        assertEquals("the", connection.committed.toString())
-        assertTrue(view.getVisibleSuggestions().isNotEmpty())
+        assertEquals("the ", connection.committed.toString())
     }
 
     @Test

@@ -37,6 +37,15 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     private val currentWord = StringBuilder()
 
+    /** The finished word before the one being typed, for next-word prediction. */
+    private var previousWord: String = ""
+
+    /** Set right after an autocorrect, so the first backspace can put the typed word back. */
+    private var pendingCorrection: Correction? = null
+
+    /** A word the person restored by backspacing after a correction; never correct it twice. */
+    private var restoredWord: String? = null
+
     /** Set from the editor on every start; blocks learning, suggestions and autocorrect. */
     private var mustNotLearn = false
     private var mustNotSuggest = false
@@ -137,12 +146,18 @@ class KeyGuardInputMethodService : InputMethodService() {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         currentWord.clear()
+        previousWord = ""
+        pendingCorrection = null
+        restoredWord = null
         applyEditorState(attribute)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         currentWord.clear()
+        previousWord = ""
+        pendingCorrection = null
+        restoredWord = null
         applyEditorState(info)
         keyboardView?.refreshTheme()
         keyboardView?.updateKeyboard()
@@ -155,6 +170,9 @@ class KeyGuardInputMethodService : InputMethodService() {
         stopClipboardWatch()
         hideClipboardPanel()
         currentWord.clear()
+        previousWord = ""
+        pendingCorrection = null
+        restoredWord = null
         keyboardView?.clearSuggestions()
         keyboardView?.dismissPreview()
         super.onFinishInput()
@@ -428,6 +446,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         commitText(ic, text)
 
         if (char.isLetter()) {
+            pendingCorrection = null
             currentWord.append(char.lowercaseChar())
             kb.resetShift()
             keyboardView?.updateKeyboard()
@@ -446,7 +465,22 @@ class KeyGuardInputMethodService : InputMethodService() {
 
         replaceBefore(ic, currentWord.length, suggestion)
         currentWord.clear()
+        pendingCorrection = null
+        restoredWord = null
+
+        if (!mustNotLearn && !mustNotSuggest) {
+            suggestionEngine?.learnWord(suggestion)
+            if (previousWord.isNotEmpty()) {
+                suggestionEngine?.learnBigram(previousWord, suggestion)
+            }
+        }
+
+        // A suggestion commits the whole word plus the space after it, the way
+        // Gboard does, so the next word can be typed straight away.
+        ic.commitText(" ", 1)
+        previousWord = suggestion.lowercase()
         keyboardView?.clearSuggestions()
+        updateSuggestions()
     }
 
     fun onText(text: CharSequence) {
@@ -488,6 +522,21 @@ class KeyGuardInputMethodService : InputMethodService() {
     fun handleBackspace() {
         val ic = currentInputConnection ?: return
 
+        // LatinIME's rule: the first backspace after an autocorrect restores
+        // exactly what was typed, instead of nibbling the corrected word.
+        val correction = pendingCorrection
+        if (correction != null && currentWord.isEmpty()) {
+            pendingCorrection = null
+            val deleteCount = correction.corrected.length + if (correction.trailingSpace) 1 else 0
+            replaceBefore(ic, deleteCount, correction.typed)
+            restoredWord = correction.typed.lowercase()
+            currentWord.clear()
+            currentWord.append(correction.typed.lowercase())
+            previousWord = ""
+            updateSuggestions()
+            return
+        }
+
         ic.deleteSurroundingText(1, 0)
 
         if (currentWord.isNotEmpty()) {
@@ -504,20 +553,33 @@ class KeyGuardInputMethodService : InputMethodService() {
     fun handleSpace() {
         val ic = currentInputConnection ?: return
 
-        if (!mustNotLearn && !mustNotAutocorrect && currentWord.isNotEmpty()) {
-            val word = currentWord.toString()
-            val correction = autocorrectEngine?.getCorrection(word)
-            if (correction != null) {
-                replaceBefore(ic, word.length, correction)
-                suggestionEngine?.learnWord(correction)
+        var committed = currentWord.toString()
+        if (!mustNotLearn && !mustNotAutocorrect && committed.isNotEmpty()) {
+            val correction = if (restoredWord == committed.lowercase()) {
+                // They just undid this correction; asking again would be rude.
+                null
             } else {
-                suggestionEngine?.learnWord(word)
+                autocorrectEngine?.getCorrection(committed)
+            }
+            if (correction != null && correction != committed) {
+                replaceBefore(ic, committed.length, correction)
+                pendingCorrection = Correction(typed = committed, corrected = correction, trailingSpace = true)
+                suggestionEngine?.learnWord(correction)
+                committed = correction
+            } else {
+                suggestionEngine?.learnWord(committed)
             }
         }
+        restoredWord = null
 
         ic.commitText(" ", 1)
+
+        if (!mustNotLearn && !mustNotSuggest && committed.isNotEmpty() && previousWord.isNotEmpty()) {
+            suggestionEngine?.learnBigram(previousWord, committed)
+        }
+        if (committed.isNotEmpty()) previousWord = committed.lowercase()
         currentWord.clear()
-        keyboardView?.clearSuggestions()
+        updateSuggestions()
     }
 
     /**
@@ -555,19 +617,35 @@ class KeyGuardInputMethodService : InputMethodService() {
         val view = keyboardView ?: return
         val engine = suggestionEngine
 
-        if (mustNotSuggest || engine == null || currentWord.length < MIN_PREFIX_LENGTH) {
+        if (mustNotSuggest || engine == null) {
+            view.clearSuggestions()
+            return
+        }
+
+        val typed = currentWord.toString()
+        if (typed.isEmpty() && previousWord.isEmpty()) {
             view.clearSuggestions()
             return
         }
 
         // In-memory lookup: no storage read, so the bar updates on every
-        // keystroke without waiting and without flickering.
-        view.updateSuggestions(engine.suggestionsFor(currentWord.toString()))
+        // keystroke without waiting and without flickering. With a partial
+        // word this completes it; with none it predicts the next word.
+        val suggestions = engine.suggestionsFor(typed, previousWord)
+        if (suggestions.isEmpty()) view.clearSuggestions() else view.updateSuggestions(suggestions)
     }
+
+    /**
+     * One autocorrect, remembered so the next backspace can undo it.
+     */
+    private data class Correction(
+        val typed: String,
+        val corrected: String,
+        val trailingSpace: Boolean
+    )
 
     companion object {
         private const val TAG = "KeyGuardIME"
-        private const val MIN_PREFIX_LENGTH = 2
         private val WORD_BREAK_CHARS = charArrayOf(',', '.', '!', '?', ';', ':')
     }
 }

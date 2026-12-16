@@ -62,18 +62,21 @@
         <SwitchPreferenceCompat
             android:key="autocorrect"
             android:title="@string/settings_autocorrect"
+            android:summary="@string/settings_autocorrect_summary"
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
         
         <SwitchPreferenceCompat
             android:key="suggestions"
             android:title="@string/settings_suggestions"
+            android:summary="@string/settings_suggestions_summary"
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
         
         <SwitchPreferenceCompat
             android:key="learn_new_words"
             android:title="@string/settings_learn_new_words"
+            android:summary="@string/settings_learn_new_words_summary"
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
