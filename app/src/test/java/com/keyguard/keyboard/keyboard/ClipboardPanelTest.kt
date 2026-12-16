@@ -220,6 +220,40 @@ class ClipboardPanelTest {
     }
 
     @Test
+    fun theRowIconsAreAFixedSizeWithARealTouchTarget() {
+        copy("size check")
+        startTextInput()
+        openPanel()
+
+        // Lay the container out, the way the input-method window does.
+        val container = ReflectionHelpers.getField<View>(service, "keyboardView")?.parent as? View
+        container?.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.AT_MOST)
+        )
+        container?.layout(0, 0, 1080, container.measuredHeight)
+
+        val panel = panel()!!
+        val rows = (panel.getChildAt(1) as android.view.ViewGroup).getChildAt(0) as android.view.ViewGroup
+        val row = rows.getChildAt(0) as android.view.ViewGroup
+        val density = context.resources.displayMetrics.density
+        val expected = (ClipboardPanelView.TOUCH_SIZE_DP * density).toInt()
+
+        val pin = row.getChildAt(1)
+        val delete = row.getChildAt(2)
+        assertEquals("the pin target must not be squeezed by the text", expected, pin.measuredWidth)
+        assertEquals(expected, pin.measuredHeight)
+        assertEquals(expected, delete.measuredWidth)
+        assertEquals(expected, delete.measuredHeight)
+
+        // And they still do their jobs at that size.
+        pin.performClick()
+        assertTrue(history().entries().first().pinned)
+        delete.performClick()
+        assertTrue(history().entries().isEmpty())
+    }
+
+    @Test
     fun turningHistoryOffStopsCapturing() {
         history().setEnabled(false)
         copy("not stored")

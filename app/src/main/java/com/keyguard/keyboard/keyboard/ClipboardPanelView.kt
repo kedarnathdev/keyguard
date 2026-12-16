@@ -1,7 +1,10 @@
 package com.keyguard.keyboard.keyboard
 
 import android.content.Context
-import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -35,6 +38,94 @@ class ClipboardPanelView(
         fun onTogglePin(id: Long)
         fun onClearUnpinned()
         fun onClose()
+    }
+
+    /**
+     * A fixed-size icon button.
+     *
+     * The row's controls used to be TextViews holding "★" and "✕". Their size
+     * came from text measurement and from whatever glyph the device's font
+     * supplied, which on a real phone rendered the star as a dot and the cross
+     * as two short strokes a few dp tall - and the wrap-content width left
+     * nothing to hit. A drawn path at a fixed dp size inside a fixed touch
+     * target cannot shrink, whatever font the device ships.
+     */
+    private class IconButton(
+        context: Context,
+        private val kind: Kind,
+        private val iconSizeDp: Float,
+        private val touchSizeDp: Float
+    ) : View(context) {
+
+        enum class Kind { STAR_FILLED, STAR_OUTLINE, CLOSE }
+
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+        private var iconSize = 0f
+        private var filled = false
+
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        fun configure(color: Int, filled: Boolean) {
+            this.filled = filled
+            iconPaint.color = color
+            iconPaint.style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
+            invalidate()
+        }
+
+        private fun buildPath() {
+            val size = iconSizeDp * resources.displayMetrics.density
+            if (size == iconSize && path.isEmpty.not()) return
+            iconSize = size
+            val scale = size / 24f
+            val source = when (kind) {
+                Kind.CLOSE -> Path().apply {
+                    moveTo(6.5f, 6.5f)
+                    lineTo(17.5f, 17.5f)
+                    moveTo(17.5f, 6.5f)
+                    lineTo(6.5f, 17.5f)
+                }
+                else -> starPath()
+            }
+            path.set(source)
+            path.transform(Matrix().apply { setScale(scale, scale) })
+            iconPaint.strokeWidth = 2.2f * scale
+            iconPaint.strokeCap = Paint.Cap.ROUND
+        }
+
+        private fun starPath(): Path = Path().apply {
+            val points = 5
+            val outer = 10.2f
+            val inner = 4.4f
+            for (index in 0 until points * 2) {
+                val radius = if (index % 2 == 0) outer else inner
+                val angle = -Math.PI / 2 + index * Math.PI / points
+                val x = 12f + (radius * Math.cos(angle)).toFloat()
+                val y = 12f + (radius * Math.sin(angle)).toFloat()
+                if (index == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val side = (touchSizeDp * resources.displayMetrics.density).toInt()
+            setMeasuredDimension(side, side)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            buildPath()
+            if (iconSize <= 0f) return
+            canvas.save()
+            canvas.translate(
+                (width - iconSize) / 2f,
+                (height - iconSize) / 2f
+            )
+            canvas.drawPath(path, iconPaint)
+            canvas.restore()
+        }
     }
 
     private val header: LinearLayout = LinearLayout(context)
@@ -153,27 +244,29 @@ class ClipboardPanelView(
         text.setTextColor(theme.keyText)
         text.setPadding(0, 0, dp(8f), 0)
 
-        val pin = TextView(context)
-        pin.text = if (entry.pinned) "\u2605" else "\u2606"
-        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        pin.gravity = Gravity.CENTER
-        pin.setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-        pin.contentDescription = if (entry.pinned) "Unpin this clip" else "Pin this clip"
-        pin.setTextColor(if (entry.pinned) theme.activeKeyBackground else theme.keyHintText)
-        pin.setOnClickListener { listener.onTogglePin(entry.id) }
+        val pin = IconButton(
+            context,
+            if (entry.pinned) IconButton.Kind.STAR_FILLED else IconButton.Kind.STAR_OUTLINE,
+            ICON_SIZE_DP,
+            TOUCH_SIZE_DP
+        ).apply {
+            contentDescription = if (entry.pinned) "Unpin this clip" else "Pin this clip"
+            configure(
+                if (entry.pinned) theme.activeKeyBackground else theme.keyHintText,
+                entry.pinned
+            )
+            setOnClickListener { listener.onTogglePin(entry.id) }
+        }
 
-        val delete = TextView(context)
-        delete.text = "\u2715"
-        delete.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        delete.gravity = Gravity.CENTER
-        delete.setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-        delete.contentDescription = "Delete this clip"
-        delete.setTextColor(theme.keyHintText)
-        delete.setOnClickListener { listener.onDelete(entry.id) }
+        val delete = IconButton(context, IconButton.Kind.CLOSE, ICON_SIZE_DP, TOUCH_SIZE_DP).apply {
+            contentDescription = "Delete this clip"
+            configure(theme.keyHintText, false)
+            setOnClickListener { listener.onDelete(entry.id) }
+        }
 
         row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(pin, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
-        row.addView(delete, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        row.addView(pin, LayoutParams(dp(TOUCH_SIZE_DP), dp(TOUCH_SIZE_DP)))
+        row.addView(delete, LayoutParams(dp(TOUCH_SIZE_DP), dp(TOUCH_SIZE_DP)))
         row.setOnClickListener { listener.onPaste(entry.text) }
         row.setOnLongClickListener {
             listener.onTogglePin(entry.id)
@@ -201,6 +294,14 @@ class ClipboardPanelView(
     /** The clip text of a row, for tests. */
     fun getRowText(index: Int): String? =
         (rows.getChildAt(index) as? LinearLayout)?.getChildAt(0)?.let { (it as TextView).text?.toString() }
+
+    companion object {
+        /** The drawn icon's size, fixed in dp so it cannot be squeezed by the row. */
+        const val ICON_SIZE_DP = 20f
+
+        /** The tappable box around each icon: a 44dp minimum touch target. */
+        const val TOUCH_SIZE_DP = 44f
+    }
 
     private fun dp(value: Float): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics

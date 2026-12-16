@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The pin and delete controls on a clipboard row were font characters in
+  wrap-content TextViews, so their size came from text measurement and the
+  device's font: on a real phone they rendered a few dp tall (the star as a dot,
+  the cross as two short strokes) and left nothing to tap. They are drawn
+  icons now, 20dp inside a fixed 44dp touch target
+- The screenshot harness renders the clipboard panel at the smaller pixel scale
+  a downscaled capture shows, and a layout test asserts the icon targets are a
+  fixed 44dp, so this class of bug is caught before a build goes out
+
 ### Added
 - Clipboard history: a clipboard button in the toolbar opens a panel of recent
   copies. Tap a clip to paste it, pin one so it survives clearing and eviction,
