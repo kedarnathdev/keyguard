@@ -33,6 +33,10 @@ class SuggestionEngine(
     @Volatile
     private var learned: Map<String, Int> = emptyMap()
 
+    /** Learned words in sorted order, so a prefix is a binary search, not a scan. */
+    @Volatile
+    private var learnedKeys: List<String> = emptyList()
+
     @Volatile
     private var warmedUp = false
 
@@ -55,7 +59,9 @@ class SuggestionEngine(
             } catch (e: Exception) {
                 emptyList()
             }
-            learned = words.associate { it.word.lowercase() to it.frequency }
+            val map = words.associate { it.word.lowercase() to it.frequency }
+            learned = map
+            learnedKeys = map.keys.sorted()
         }
     }
 
@@ -72,13 +78,34 @@ class SuggestionEngine(
         }
 
         val lower = prefix.lowercase()
-        val fromLearned = learned.entries
-            .asSequence()
-            .filter { it.key.length > lower.length && it.key.startsWith(lower) }
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .map { it.key }
-            .take(MAX_SUGGESTIONS)
-            .toList()
+        val sorted = learnedKeys
+        val frequencies = learned
+
+        // Binary search to the first word at or after the prefix, then walk the
+        // contiguous run of completions. A full scan of the dictionary sorted on
+        // every keystroke was the most expensive thing on the typing path.
+        var low = 0
+        var high = sorted.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (sorted[mid] < lower) low = mid + 1 else high = mid
+        }
+
+        var matches: MutableList<String>? = null
+        var index = low
+        while (index < sorted.size) {
+            val candidate = sorted[index]
+            if (!candidate.startsWith(lower)) break
+            if (candidate.length > lower.length) {
+                (matches ?: ArrayList<String>(MAX_SUGGESTIONS).also { matches = it }).add(candidate)
+            }
+            index++
+        }
+
+        val fromLearned = matches
+            ?.sortedWith(compareByDescending<String> { frequencies[it] ?: 0 }.thenBy { it })
+            ?.take(MAX_SUGGESTIONS)
+            ?: emptyList()
 
         return BuiltInDictionary.merge(fromLearned, prefix, MAX_SUGGESTIONS)
     }
@@ -98,6 +125,7 @@ class SuggestionEngine(
 
         val lower = word.lowercase()
         learned = learned + (lower to ((learned[lower] ?: 0) + 1))
+        learnedKeys = insertSorted(learnedKeys, lower)
 
         scope.launch {
             try {
@@ -112,8 +140,25 @@ class SuggestionEngine(
 
     fun isLearnNewWordsEnabled(): Boolean = prefs.getBoolean(PREF_LEARN_NEW_WORDS, true)
 
+    private fun insertSorted(sorted: List<String>, word: String): List<String> {
+        if (sorted.isEmpty()) return listOf(word)
+        var low = 0
+        var high = sorted.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (sorted[mid] < word) low = mid + 1 else high = mid
+        }
+        if (low < sorted.size && sorted[low] == word) return sorted
+        val out = ArrayList<String>(sorted.size + 1)
+        out.addAll(sorted.subList(0, low))
+        out.add(word)
+        out.addAll(sorted.subList(low, sorted.size))
+        return out
+    }
+
     fun clearLearnedWords() {
         learned = emptyMap()
+        learnedKeys = emptyList()
         scope.launch {
             try {
                 dao().deleteAll()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -144,6 +145,40 @@ class KeyGuardKeyboardViewTest {
         val after = view.findKeyAt(60f, y)
         assertNotNull(after)
         assertEquals("Q", after!!.label)
+    }
+
+    @Test
+    fun changingLabelsDoesNotTriggerAMeasurePass() {
+        val keyboard = KeyGuardKeyboard(context)
+        val view = KeyGuardKeyboardView(context)
+        view.setKeyboard(keyboard)
+        val height = measure(view)
+        view.layout(0, 0, 1080, height)
+
+        // Typing a letter resets single-shot shift, which changes the labels.
+        keyboard.toggleShift()
+        keyboard.resetShift()
+        view.updateKeyboard()
+
+        assertFalse(
+            "a label change must only invalidate, not run a layout pass",
+            view.isLayoutRequested
+        )
+    }
+
+    @Test
+    fun changingTheRowCountRequestsNewGeometry() {
+        val keyboard = KeyGuardKeyboard(context)
+        val view = KeyGuardKeyboardView(context)
+        view.setKeyboard(keyboard)
+        val height = measure(view)
+        view.layout(0, 0, 1080, height)
+
+        // Phone mode adds a fifth row, so the height has to be measured again.
+        keyboard.setMode(KeyGuardKeyboard.MODE_PHONE)
+        view.updateKeyboard()
+
+        assertTrue("a row count change must request layout", view.isLayoutRequested)
     }
 
     @Test

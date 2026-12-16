@@ -46,6 +46,7 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        keyboardView?.dismissPreview()
         suggestionEngine?.destroy()
         suggestionEngine = null
         super.onDestroy()
@@ -107,6 +108,7 @@ class KeyGuardInputMethodService : InputMethodService() {
     override fun onFinishInput() {
         currentWord.clear()
         keyboardView?.clearSuggestions()
+        keyboardView?.dismissPreview()
         super.onFinishInput()
     }
 
