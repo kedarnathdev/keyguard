@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Settings and the keyboard read different preference files: the settings
+  screen wrote to the framework default while the keyboard, suggestions,
+  autocorrect and the app theme read "keyguard_prefs", so choosing a keyboard
+  theme (and the vibration, popup and suggestion switches) did nothing. They
+  now share one file, and values already stored in the old one are carried
+  across on first launch
+- A theme chosen in Settings now also reaches a keyboard that is already open
+
+### Changed
+- The toolbar strip no longer carries an emoji button; the emoji key in the
+  bottom row opens the panel. Settings and hide-keyboard remain
+
 ### Added
 - Keyboard themes: Gboard Dark, Gboard Light, KeyGuard Purple, Ocean, Sunset,
   Forest and Mono, plus "follow system", chosen from Settings and applied to

@@ -1,5 +1,6 @@
 package com.keyguard.keyboard
 
+import android.content.Context
 import android.os.Bundle
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
@@ -10,6 +11,12 @@ import androidx.preference.PreferenceFragmentCompat
 class SettingsFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        // Read and write the same preference file the keyboard reads. Without
+        // this the framework picks its own default file and every keyboard
+        // setting on this screen is stored where nothing looks for it.
+        preferenceManager.sharedPreferencesName = KeyGuardApplication.PREFS_NAME
+        preferenceManager.sharedPreferencesMode = Context.MODE_PRIVATE
+
         setPreferencesFromResource(R.xml.preferences, rootKey)
 
         findPreference<ListPreference>(KeyGuardApplication.KEY_THEME_MODE)

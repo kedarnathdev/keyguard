@@ -105,6 +105,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         super.onStartInputView(info, restarting)
         currentWord.clear()
         applyEditorState(info)
+        keyboardView?.refreshTheme()
         keyboardView?.updateKeyboard()
         keyboardView?.clearSuggestions()
     }

@@ -336,24 +336,22 @@ class KeyGuardKeyboardViewTest {
     }
 
     @Test
-    fun toolbarEmojiIconOpensTheEmojiPanel() {
+    fun theStripCarriesSettingsAndHideOnly() {
         val service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
         ReflectionHelpers.setField(service, "mInputConnection", Sink())
-        // The view must drive the keyboard the service actually owns.
         val keyboard = ReflectionHelpers.getField<KeyGuardKeyboard>(service, "keyboard")
 
         val view = KeyGuardKeyboardView(service)
         view.setKeyboard(keyboard)
         measure(view)
 
-        val slot = 1080f / 3
-        val x = slot * 1.5f
-        val y = view.getStripHeight() / 2f
-        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, x, y, 0)
+        // Tapping the middle of the strip, where the emoji button used to be,
+        // must not open the emoji panel: that button is gone.
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 540f, view.getStripHeight() / 2f, 0)
         view.onTouchEvent(down)
         down.recycle()
 
-        assertEquals(KeyGuardKeyboard.MODE_EMOJI, keyboard.getMode())
+        assertEquals(KeyGuardKeyboard.MODE_TEXT, keyboard.getMode())
     }
 
     @Test

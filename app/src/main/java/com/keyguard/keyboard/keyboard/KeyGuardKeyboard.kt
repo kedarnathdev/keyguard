@@ -356,12 +356,10 @@ class KeyGuardKeyboard(private val context: Context) {
      * Build numeric-only keyboard.
      */
     private fun buildNumericKeys() {
-        var currentRow = 0
-
         for ((index, digit) in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9").withIndex()) {
             keys.add(Key(code = digit[0].code, label = digit, width = 1f, row = index / 3))
         }
-        currentRow = 3
+        val currentRow = 3
 
         // Row 4: . 0 ⌫
         keys.add(Key(code = 46, label = ".", width = 1f, row = currentRow))

@@ -225,10 +225,13 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             ROW_GAP_DP
         )
 
-        /** Toolbar actions, left to right, shown in the strip when there are no suggestions. */
+        /**
+         * Toolbar actions, left to right, shown in the strip when there are no
+         * suggestions. The emoji panel is reached from the emoji key in the
+         * bottom row, so the strip carries no emoji button.
+         */
         private val TOOLBAR_CODES = intArrayOf(
             KeyGuardKeyboard.KEYCODE_SETTINGS,
-            KeyGuardKeyboard.KEYCODE_EMOJI,
             KeyGuardKeyboard.KEYCODE_HIDE
         )
     }
@@ -325,6 +328,17 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     /** The theme currently painted, for tests and for the settings preview. */
     fun getTheme(): KeyboardTheme = theme
+
+    /**
+     * Re-read the theme and the icon colours. Called when the keyboard is
+     * shown, and by the preference listener, so a theme picked in Settings
+     * reaches a keyboard that is already on screen.
+     */
+    fun refreshTheme() {
+        applyTheme()
+        buildIcons()
+        invalidate()
+    }
 
     private fun readSystemHaptic(): Int = try {
         Settings.System.getInt(context.contentResolver, HAPTIC_SETTING, 1)
