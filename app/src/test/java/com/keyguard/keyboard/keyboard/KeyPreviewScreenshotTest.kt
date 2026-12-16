@@ -30,6 +30,8 @@ class KeyPreviewScreenshotTest {
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = true
         override fun performEditorAction(editorAction: Int): Boolean = true
+        override fun beginBatchEdit(): Boolean = true
+        override fun endBatchEdit(): Boolean = true
     }
 
     @Test
@@ -69,16 +71,14 @@ class KeyPreviewScreenshotTest {
         assertTrue("preview did not open", preview != null && preview.isShowing())
 
         val popupView = preview!!.window.contentView
+        // Render at the window's real size, the way the window manager lays it out.
+        val popupSize = preview.getPreviewSize()
         popupView.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            View.MeasureSpec.makeMeasureSpec(popupSize, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(popupSize, View.MeasureSpec.EXACTLY)
         )
-        popupView.layout(0, 0, popupView.measuredWidth, popupView.measuredHeight)
-        val popupBitmap = Bitmap.createBitmap(
-            popupView.measuredWidth.coerceAtLeast(1),
-            popupView.measuredHeight.coerceAtLeast(1),
-            Bitmap.Config.ARGB_8888
-        )
+        popupView.layout(0, 0, popupSize, popupSize)
+        val popupBitmap = Bitmap.createBitmap(popupSize, popupSize, Bitmap.Config.ARGB_8888)
         val popupCanvas = Canvas(popupBitmap)
         popupView.draw(popupCanvas)
 

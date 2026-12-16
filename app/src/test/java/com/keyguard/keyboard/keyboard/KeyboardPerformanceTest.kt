@@ -36,6 +36,9 @@ class KeyboardPerformanceTest {
             out.append(text)
             return true
         }
+        override fun beginBatchEdit(): Boolean = true
+        override fun endBatchEdit(): Boolean = true
+
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = true
         override fun performEditorAction(editorAction: Int): Boolean = true
     }

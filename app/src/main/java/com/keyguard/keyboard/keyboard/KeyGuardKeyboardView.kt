@@ -481,11 +481,13 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
                 selectedSuggestionIndex = index
                 invalidate()
                 handleSuggestionTap(currentSuggestions[index])
+                return
             }
-            return
+            // A tap that misses every suggestion slot used to be swallowed
+            // here; fall through so it can still resolve to a key.
         }
 
-        val key = findKeyAt(x, y) ?: return
+        val key = resolveKeyAt(x, y) ?: return
         val press = Press(pointerId, key, x, y)
         presses[pointerId] = press
 
@@ -509,6 +511,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
      */
     private fun showPreview(press: Press, key: KeyGuardKeyboard.Key) {
         if (!previewEnabled) return
+        // Space is the one key that gets no preview.
+        if (key.code == KeyGuardKeyboard.KEYCODE_SPACE) return
         if (InputPolicies.textToCommit(key.code, false) == null) return
 
         val bounds = keyBounds(key) ?: return
@@ -520,7 +524,12 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private fun hidePreview(press: Press) {
         if (!press.previewShown) return
         press.previewShown = false
-        preview?.dismiss()
+        // Keep the window up while another finger is still previewing a key:
+        // showing and dismissing it once per finger is window-manager work on
+        // the main thread in the middle of a fast burst.
+        if (presses.values.none { it.previewShown }) {
+            preview?.dismiss()
+        }
     }
 
     private fun onPointerMove(pointerId: Int, x: Float, y: Float) {
@@ -559,6 +568,47 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         presses.clear()
         preview?.dismiss()
         invalidate()
+    }
+
+    /**
+     * The key a touch at (x, y) means.
+     *
+     * Exact hit first. If the point falls in the few pixels between two keys,
+     * or in the gap above the top row, the nearest key centre wins, because a
+     * fast thumb does not land dead centre and a tap in a dead gap used to
+     * produce no character at all. Bounded to the key area so a tap in the
+     * suggestion bar can never resolve to a letter.
+     */
+    fun resolveKeyAt(x: Float, y: Float): KeyGuardKeyboard.Key? {
+        findKeyAt(x, y)?.let { return it }
+        if (rows.isEmpty()) return null
+
+        val firstTop = rows.first().top
+        val lastBottom = rows.last().top + keyHeight
+        if (y < firstTop - rowSpacing || y > lastBottom + rowSpacing) return null
+
+        var best: KeyGuardKeyboard.Key? = null
+        var bestDistance = Float.MAX_VALUE
+        val limit = keyWidth * 0.75f
+        val limitSquared = limit * limit
+
+        for (row in rows) {
+            var currentX = row.startX
+            val centreY = row.top + keyHeight / 2f
+            for (i in row.keys.indices) {
+                val width = row.widths[i]
+                val dx = x - (currentX + width / 2f)
+                val dy = y - centreY
+                val distance = dx * dx + dy * dy
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    best = row.keys[i]
+                }
+                currentX += width + keySpacing
+            }
+        }
+
+        return if (best != null && bestDistance <= limitSquared) best else null
     }
 
     /** Key under (x, y), reading the precomputed row geometry. */

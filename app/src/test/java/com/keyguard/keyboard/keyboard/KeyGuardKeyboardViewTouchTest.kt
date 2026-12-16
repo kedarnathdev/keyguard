@@ -32,6 +32,9 @@ class KeyGuardKeyboardViewTouchTest {
             committed.append(text)
             return true
         }
+        override fun beginBatchEdit(): Boolean = true
+        override fun endBatchEdit(): Boolean = true
+
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
             deletes++
@@ -256,6 +259,70 @@ class KeyGuardKeyboardViewTouchTest {
         release(0)
 
         assertEquals("h ", connection.committed.toString())
+    }
+
+    // ---- Fast typing stress --------------------------------------------
+
+    private val longText =
+        "thequickbrownfoxjumpsoverthelazydogthequickbrownfoxjumpsoverthelazydogandthensomemore"
+
+    /** Types [text] with four thumbs rolling over each other, in press order. */
+    private fun typeWithRollover(text: String, offsetX: Float = 0f, offsetY: Float = 0f) {
+        val down = mutableSetOf<Int>()
+        text.forEachIndexed { index, char ->
+            val pointerId = index % 4
+            if (pointerId in down) {
+                release(pointerId)
+                down.remove(pointerId)
+            }
+            val (x, y) = pointFor(letter(char.uppercaseChar()))
+            send(touch.down(pointerId, x + offsetX, y + offsetY))
+            down.add(pointerId)
+        }
+        for (id in down.toList()) release(id)
+    }
+
+    @Test
+    fun aLongFastBurstArrivesCompleteAndInOrder() {
+        typeWithRollover(longText)
+        assertEquals(longText, connection.committed.toString())
+    }
+
+    @Test
+    fun aLongFastBurstStillArrivesWhenEveryTapIsOffCentre() {
+        // Real thumbs do not land dead centre; nudge every tap into the gap
+        // between keys.
+        typeWithRollover(longText, offsetX = 40f)
+        assertEquals(longText, connection.committed.toString())
+    }
+
+    @Test
+    fun aTapInTheGapBetweenTwoKeysStillTypes() {
+        val a = view.keyBounds(keyboard.getKeys().first { it.code == 'A'.code })!!
+        val s = view.keyBounds(keyboard.getKeys().first { it.code == 'S'.code })!!
+        val gapX = (a.right + s.left) / 2f
+        val y = a.centerY()
+
+        // The gap is a dead zone for an exact hit test.
+        assertEquals(null, view.findKeyAt(gapX, y))
+
+        send(touch.down(0, gapX, y))
+        release(0)
+
+        assertEquals("a", connection.committed.toString())
+    }
+
+    @Test
+    fun aTapJustAboveTheTopRowStillTypes() {
+        val q = view.keyBounds(keyboard.getKeys().first { it.code == 'Q'.code })!!
+        val y = q.top - 2f
+
+        assertEquals(null, view.findKeyAt(q.centerX(), y))
+
+        send(touch.down(0, q.centerX(), y))
+        release(0)
+
+        assertEquals("q", connection.committed.toString())
     }
 
     // ---- Touch slop ----------------------------------------------------

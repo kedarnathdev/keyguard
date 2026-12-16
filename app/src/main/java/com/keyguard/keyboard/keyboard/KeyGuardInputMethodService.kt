@@ -5,6 +5,7 @@ import android.text.InputType
 import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.keyguard.keyboard.R
@@ -165,7 +166,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         val text = InputPolicies.textToCommit(code, kb.isShifted()) ?: return
         val char = code.toChar()
 
-        ic.commitText(text, 1)
+        commitText(ic, text)
 
         if (char.isLetter()) {
             currentWord.append(char.lowercaseChar())
@@ -184,16 +185,42 @@ class KeyGuardInputMethodService : InputMethodService() {
     fun onSuggestionSelected(suggestion: String) {
         val ic = currentInputConnection ?: return
 
-        if (currentWord.isNotEmpty()) {
-            ic.deleteSurroundingText(currentWord.length, 0)
-        }
-        ic.commitText(suggestion, 1)
+        replaceBefore(ic, currentWord.length, suggestion)
         currentWord.clear()
         keyboardView?.clearSuggestions()
     }
 
     fun onText(text: CharSequence) {
         currentInputConnection?.commitText(text, 1)
+    }
+
+    /**
+     * Commit text, retrying once on a fresh connection.
+     *
+     * The input connection can be replaced under the keyboard mid-burst, and
+     * commitText on the stale one returns false and drops the character.
+     */
+    private fun commitText(ic: InputConnection, text: CharSequence): Boolean {
+        if (ic.commitText(text, 1)) return true
+        val fresh = currentInputConnection
+        return fresh != null && fresh !== ic && fresh.commitText(text, 1)
+    }
+
+    /**
+     * Replace the word before the caret.
+     *
+     * The delete and the insert are wrapped in a batch edit so the editor
+     * applies them as one change. Sent loose, a fast typist's next character
+     * can land between the two and be eaten by the delete.
+     */
+    private fun replaceBefore(ic: InputConnection, length: Int, replacement: CharSequence) {
+        ic.beginBatchEdit()
+        try {
+            if (length > 0) ic.deleteSurroundingText(length, 0)
+            commitText(ic, replacement)
+        } finally {
+            ic.endBatchEdit()
+        }
     }
 
     /**
@@ -222,8 +249,7 @@ class KeyGuardInputMethodService : InputMethodService() {
             val word = currentWord.toString()
             val correction = autocorrectEngine?.getCorrection(word)
             if (correction != null) {
-                ic.deleteSurroundingText(word.length, 0)
-                ic.commitText(correction, 1)
+                replaceBefore(ic, word.length, correction)
                 suggestionEngine?.learnWord(correction)
             } else {
                 suggestionEngine?.learnWord(word)

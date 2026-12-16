@@ -22,13 +22,32 @@ class KeyGuardInputMethodServiceTest {
     private class RecordingInputConnection : InputConnectionWrapper(null, false) {
         val committed = StringBuilder()
         var lastEditorAction: Int? = null
+        var batchDepth = 0
+        var deepestBatchDuringEdit = 0
+        var edits = 0
 
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            committed.append(text)
+        override fun beginBatchEdit(): Boolean {
+            batchDepth++
             return true
         }
 
-        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = true
+        override fun endBatchEdit(): Boolean {
+            batchDepth--
+            return true
+        }
+
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            committed.append(text)
+            edits++
+            deepestBatchDuringEdit = maxOf(deepestBatchDuringEdit, batchDepth)
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            edits++
+            deepestBatchDuringEdit = maxOf(deepestBatchDuringEdit, batchDepth)
+            return true
+        }
 
         override fun performEditorAction(editorAction: Int): Boolean {
             lastEditorAction = editorAction
@@ -119,6 +138,32 @@ class KeyGuardInputMethodServiceTest {
         val before = connection.committed.toString()
         service.handleBackspace()
         assertEquals(before, connection.committed.toString())
+    }
+
+    @Test
+    fun autocorrectReplacementIsSentAsOneBatchedEdit() {
+        press('T'.code)
+        press('E'.code)
+        press('H'.code)
+        press(KeyGuardKeyboard.KEYCODE_SPACE)
+
+        // "teh" is corrected to "the": a delete plus an insert, which must go
+        // to the editor inside one batch edit so a fast next character cannot
+        // land between them.
+        assertTrue("autocorrect did not fire", connection.committed.contains("the"))
+        assertTrue("the replacement was not batched", connection.deepestBatchDuringEdit > 0)
+        assertEquals("batch edits must be balanced", 0, connection.batchDepth)
+    }
+
+    @Test
+    fun insertingASuggestionIsBatched() {
+        press('T'.code)
+        press('H'.code)
+        service.onSuggestionSelected("the")
+
+        assertTrue(connection.deepestBatchDuringEdit > 0)
+        assertEquals(0, connection.batchDepth)
+        assertTrue(connection.committed.contains("the"))
     }
 
     @Test

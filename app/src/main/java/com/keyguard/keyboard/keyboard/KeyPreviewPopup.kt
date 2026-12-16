@@ -1,15 +1,15 @@
 package com.keyguard.keyboard.keyboard
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.PopupWindow
-import android.widget.TextView
 import com.keyguard.keyboard.R
 
 /**
@@ -24,17 +24,80 @@ import com.keyguard.keyboard.R
  * It never takes focus or touch, and the keyboard shows it only after the
  * character has already been committed, so it can never sit between a key press
  * and the text reaching the editor.
+ *
+ * The content view draws itself rather than being a TextView: a TextView wraps
+ * and lays its text out against whatever width the window happens to have, and
+ * that is what made the preview change shape. This draws a fixed square with a
+ * centred glyph, always.
  */
 class KeyPreviewPopup(private val context: Context) {
 
-    private val content: TextView = TextView(context).apply {
-        gravity = Gravity.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        includeFontPadding = false
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, PREVIEW_TEXT_SP)
-        minWidth = dp(MIN_WIDTH_DP)
-        minHeight = dp(MIN_HEIGHT_DP)
-        setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+    /** Fixed-size square that draws one glyph, centred. */
+    private class PreviewView(context: Context) : View(context) {
+
+        var label: CharSequence = ""
+            set(value) {
+                field = value
+                invalidate()
+            }
+
+        var squareSize: Int = 0
+        var fillColor: Int = Color.WHITE
+        var strokeColor: Int = Color.GRAY
+        var textColor: Int = Color.BLACK
+        var cornerRadius: Float = 0f
+        var strokeWidth: Float = 0f
+        var textSizePx: Float = 0f
+
+        private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        private val rect = RectF()
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(squareSize, squareSize)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (squareSize <= 0) return
+
+            rect.set(0f, 0f, squareSize.toFloat(), squareSize.toFloat())
+
+            backgroundPaint.style = Paint.Style.FILL
+            backgroundPaint.color = fillColor
+            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, backgroundPaint)
+
+            if (strokeWidth > 0f) {
+                backgroundPaint.style = Paint.Style.STROKE
+                backgroundPaint.strokeWidth = strokeWidth
+                backgroundPaint.color = strokeColor
+                val inset = strokeWidth / 2f
+                rect.inset(inset, inset)
+                canvas.drawRoundRect(rect, cornerRadius, cornerRadius, backgroundPaint)
+                rect.inset(-inset, -inset)
+            }
+
+            if (label.isNotEmpty()) {
+                textPaint.color = textColor
+                textPaint.textSize = textSizePx
+                val baseline = squareSize / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(label, 0, label.length, squareSize / 2f, baseline, textPaint)
+            }
+        }
+    }
+
+    private val previewSize: Int = dp(PREVIEW_SIZE_DP)
+
+    private val content: PreviewView = PreviewView(context).apply {
+        squareSize = previewSize
+        cornerRadius = dp(8f).toFloat()
+        strokeWidth = dp(1.5f).toFloat()
+        textSizePx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, PREVIEW_TEXT_SP, resources.displayMetrics
+        )
     }
 
     val window: PopupWindow = PopupWindow(
@@ -67,24 +130,19 @@ class KeyPreviewPopup(private val context: Context) {
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
 
-        val fill = if (isDark) Color.parseColor("#4A4A4A") else Color.parseColor("#FFFFFF")
-        val stroke = if (isDark) Color.parseColor("#7A7A7A") else Color.parseColor("#9E9E9E")
-        val text = if (isDark) Color.parseColor("#FFFFFF") else Color.parseColor("#000000")
-
-        content.setTextColor(text)
-        content.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(8f).toFloat()
-            setColor(fill)
-            setStroke(dp(1.5f), stroke)
-        }
+        content.fillColor = if (isDark) Color.parseColor("#4A4A4A") else Color.parseColor("#FFFFFF")
+        content.strokeColor = if (isDark) Color.parseColor("#7A7A7A") else Color.parseColor("#9E9E9E")
+        content.textColor = if (isDark) Color.parseColor("#FFFFFF") else Color.parseColor("#000000")
     }
+
+    /** The fixed side length of the preview, in pixels. */
+    fun getPreviewSize(): Int = previewSize
 
     /** True while the preview is on screen. */
     fun isShowing(): Boolean = window.isShowing
 
     /** The text currently drawn in the preview. */
-    fun getPreviewText(): CharSequence = content.text
+    fun getPreviewText(): CharSequence = content.label
 
     /**
      * Show (or move) the preview for a key.
@@ -97,23 +155,34 @@ class KeyPreviewPopup(private val context: Context) {
     fun show(anchor: View, label: CharSequence, centerX: Float, keyTop: Float) {
         if (label.isEmpty()) return
 
-        content.text = label
+        content.label = label
+
+        // Always the same square. The window used to take its size from
+        // whichever key last updated it: PopupWindow keeps the width and height
+        // it was last given, showAsDropDown reuses them, and the content view
+        // was never laid out at the new size, so a wide label in a narrow window
+        // wrapped into a tall rectangle and a short label in a wide window came
+        // out squat.
+        val size = previewSize
         content.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
         )
-        val width = content.measuredWidth
-        val height = content.measuredHeight
+        content.layout(0, 0, size, size)
 
         val anchorHeight = if (anchor.height > 0) anchor.height else anchor.measuredHeight
-        val xOffset = (centerX - width / 2f).toInt()
+        val xOffset = (centerX - size / 2f).toInt()
         // showAsDropDown anchors to the view's bottom edge, so shift up until
         // the preview sits just above the key.
-        val yOffset = (keyTop - dp(GAP_DP) - height - anchorHeight).toInt()
+        val yOffset = (keyTop - dp(GAP_DP) - size - anchorHeight).toInt()
 
         if (window.isShowing) {
-            window.update(anchor, xOffset, yOffset, width, height)
+            window.update(anchor, xOffset, yOffset, size, size)
         } else {
+            // Pin the window size before showing so it never inherits the
+            // dimensions of the previous press.
+            window.width = size
+            window.height = size
             window.showAsDropDown(anchor, xOffset, yOffset)
         }
     }
@@ -126,8 +195,7 @@ class KeyPreviewPopup(private val context: Context) {
 
     companion object {
         private const val PREVIEW_TEXT_SP = 30f
-        private const val MIN_WIDTH_DP = 46f
-        private const val MIN_HEIGHT_DP = 54f
+        private const val PREVIEW_SIZE_DP = 56f
         private const val GAP_DP = 6f
     }
 }

@@ -36,6 +36,9 @@ class KeyPreviewPopupTest {
             committed.append(text)
             return true
         }
+        override fun beginBatchEdit(): Boolean = true
+        override fun endBatchEdit(): Boolean = true
+
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = true
         override fun performEditorAction(editorAction: Int): Boolean = true
@@ -141,6 +144,45 @@ class KeyPreviewPopupTest {
         assertFalse("a preview must not take touch", window.isTouchable)
         assertFalse(window.isOutsideTouchable)
         up(0, 'A'.code)
+    }
+
+    @Test
+    fun spaceGetsNoPreview() {
+        down(0, KeyGuardKeyboard.KEYCODE_SPACE)
+        val preview = view.getPreview()
+        assertTrue("space must not show a preview", preview == null || !preview.isShowing())
+        up(0, KeyGuardKeyboard.KEYCODE_SPACE)
+    }
+
+    @Test
+    fun everyPreviewIsTheSameSquare() {
+        val sizes = mutableListOf<Pair<Int, Int>>()
+        for (code in listOf('A'.code, 'W'.code, 'M'.code, 'I'.code, 'Z'.code)) {
+            down(0, code)
+            val preview = view.getPreview()!!
+            sizes.add(preview.window.width to preview.window.height)
+            up(0, code)
+        }
+
+        for ((w, h) in sizes) {
+            assertEquals("preview must be square, got ${w}x$h", w, h)
+        }
+        assertEquals("preview changed shape between keys: $sizes", 1, sizes.distinct().size)
+    }
+
+    @Test
+    fun aWideKeyDoesNotLeakItsWidthIntoTheNextPreview() {
+        // Enter and the mode key are the widest keys; the preview used to keep
+        // whichever dimensions the last key gave it.
+        down(0, KeyGuardKeyboard.KEYCODE_MODE_CHANGE)
+        up(0, KeyGuardKeyboard.KEYCODE_MODE_CHANGE)
+
+        down(0, 'I'.code)
+        val preview = view.getPreview()!!
+        assertEquals(preview.getPreviewSize(), preview.window.width)
+        assertEquals(preview.getPreviewSize(), preview.window.height)
+        assertEquals("i", preview.getPreviewText().toString())
+        up(0, 'I'.code)
     }
 
     @Test
