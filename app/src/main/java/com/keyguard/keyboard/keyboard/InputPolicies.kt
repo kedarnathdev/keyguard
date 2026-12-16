@@ -70,6 +70,16 @@ object InputPolicies {
         inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
             inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
 
+    /**
+     * Whether a key press should vibrate.
+     *
+     * Both the keyboard's own switch and the system "touch feedback" setting
+     * must allow it. [systemHapticEnabled] is Settings.System "haptic_feedback_enabled",
+     * where 0 means the person turned touch feedback off device-wide.
+     */
+    fun shouldVibrate(appSetting: Boolean, systemHapticEnabled: Int): Boolean =
+        appSetting && systemHapticEnabled != 0
+
     /** True when the field is a password/credential field. */
     fun isPassword(inputType: Int): Boolean {
         val variation = inputType and InputType.TYPE_MASK_VARIATION

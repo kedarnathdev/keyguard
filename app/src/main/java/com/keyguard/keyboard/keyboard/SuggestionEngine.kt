@@ -2,8 +2,6 @@ package com.keyguard.keyboard.keyboard
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import com.keyguard.keyboard.data.KeyGuardDatabase
 import com.keyguard.keyboard.data.dao.LearnedWordDao
 import kotlinx.coroutines.CoroutineScope
@@ -11,15 +9,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Suggestion engine for word autocomplete and predictions.
  *
- * Dictionary matches are produced immediately on the caller's thread.
- * Learned-word lookups run on Dispatchers.IO and are delivered through a
- * callback, so a slow database can never block typing. Results from an older
- * request are dropped so suggestions cannot lag behind the caret.
+ * Learned words are held in memory so a suggestion never waits on the
+ * database. The dictionary is loaded once in the background by [warmUp] and
+ * kept current by [learnWord]; a lookup on the typing path is a scan of an
+ * in-memory map, which is what lets the suggestion bar update on every
+ * keystroke without flickering or stalling.
  */
 class SuggestionEngine(
     private val context: Context,
@@ -27,19 +25,16 @@ class SuggestionEngine(
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
     private val daoProvider: () -> LearnedWordDao = {
         KeyGuardDatabase.getDatabase(context.applicationContext).learnedWordDao()
-    },
-    /** Delivery to the main thread. Overridden in tests so results are deterministic. */
-    private val deliverOnMain: (((() -> Unit) -> Unit))? = null
+    }
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
-    private val generation = AtomicInteger(0)
 
-    private fun deliver(block: () -> Unit) {
-        val deliverer = deliverOnMain
-        if (deliverer != null) deliverer(block) else mainHandler.post(block)
-    }
+    @Volatile
+    private var learned: Map<String, Int> = emptyMap()
+
+    @Volatile
+    private var warmedUp = false
 
     @Volatile
     private var cachedDao: LearnedWordDao? = null
@@ -48,40 +43,50 @@ class SuggestionEngine(
         cachedDao ?: daoProvider().also { cachedDao = it }
 
     /**
-     * Ask for suggestions for [prefix].
-     *
-     * [onResult] is called once immediately with dictionary matches and once
-     * more if the learned-word query adds anything. Both calls carry the same
-     * generation, and a newer request cancels older deliveries.
+     * Load the learned dictionary into memory. Returns immediately; the read
+     * happens on Dispatchers.IO. Safe to call more than once.
      */
-    fun requestSuggestions(prefix: String, onResult: (List<String>) -> Unit) {
-        if (prefix.length < MIN_PREFIX_LENGTH || !isSuggestionsEnabled()) {
-            onResult(emptyList())
-            return
-        }
-
-        val ticket = generation.incrementAndGet()
-        onResult(BuiltInDictionary.suggest(prefix, MAX_SUGGESTIONS))
-
+    fun warmUp() {
+        if (warmedUp) return
+        warmedUp = true
         scope.launch {
-            val learned = try {
-                dao().getWordsWithPrefix(prefix.lowercase(), limit = LEARNED_LOOKUP_LIMIT)
-                    .map { it.word }
+            val words = try {
+                dao().getTopWords(CACHE_SIZE)
             } catch (e: Exception) {
                 emptyList()
             }
-            if (ticket != generation.get()) return@launch
-
-            val merged = BuiltInDictionary.merge(learned, prefix, MAX_SUGGESTIONS)
-            deliver {
-                if (ticket == generation.get()) onResult(merged)
-            }
+            learned = words.associate { it.word.lowercase() to it.frequency }
         }
     }
 
+    /** True once the learned dictionary has been read from storage. */
+    fun isWarm(): Boolean = learned.isNotEmpty() || warmedUp
+
     /**
-     * Learn a new word from user input.
-     * Adds to learned words database for future suggestions.
+     * Suggestions for [prefix]. Never touches storage, so it is safe to call
+     * from the main thread on every keystroke.
+     */
+    fun suggestionsFor(prefix: String): List<String> {
+        if (prefix.length < MIN_PREFIX_LENGTH || !isSuggestionsEnabled()) {
+            return emptyList()
+        }
+
+        val lower = prefix.lowercase()
+        val fromLearned = learned.entries
+            .asSequence()
+            .filter { it.key.length > lower.length && it.key.startsWith(lower) }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key }
+            .take(MAX_SUGGESTIONS)
+            .toList()
+
+        return BuiltInDictionary.merge(fromLearned, prefix, MAX_SUGGESTIONS)
+    }
+
+    /**
+     * Learn a word. The in-memory dictionary is updated immediately so the
+     * word can be suggested straight away; the write to storage happens on
+     * Dispatchers.IO.
      */
     fun learnWord(word: String) {
         if (!isLearnNewWordsEnabled() || word.isBlank() || word.length < MIN_LEARN_LENGTH) {
@@ -91,9 +96,12 @@ class SuggestionEngine(
             return
         }
 
+        val lower = word.lowercase()
+        learned = learned + (lower to ((learned[lower] ?: 0) + 1))
+
         scope.launch {
             try {
-                dao().insertOrIncrement(word.lowercase())
+                dao().insertOrIncrement(lower)
             } catch (e: Exception) {
                 // Never disrupt typing because of a storage failure.
             }
@@ -105,6 +113,7 @@ class SuggestionEngine(
     fun isLearnNewWordsEnabled(): Boolean = prefs.getBoolean(PREF_LEARN_NEW_WORDS, true)
 
     fun clearLearnedWords() {
+        learned = emptyMap()
         scope.launch {
             try {
                 dao().deleteAll()
@@ -115,7 +124,6 @@ class SuggestionEngine(
     }
 
     fun destroy() {
-        generation.incrementAndGet()
         scope.cancel()
     }
 
@@ -127,6 +135,6 @@ class SuggestionEngine(
         private const val MIN_PREFIX_LENGTH = 2
         private const val MIN_LEARN_LENGTH = 3
         private const val MAX_SUGGESTIONS = 3
-        private const val LEARNED_LOOKUP_LIMIT = 5
+        private const val CACHE_SIZE = 2000
     }
 }

@@ -12,36 +12,40 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 class SuggestionEngineTest {
 
     private lateinit var prefs: SharedPreferences
 
-    /** Slow in-memory DAO: proves the lookup does not run on the calling thread. */
     private class FakeDao(
         private val words: List<LearnedWord> = emptyList(),
         private val delayMs: Long = 0
     ) : LearnedWordDao {
-        val queries = AtomicInteger(0)
+        val reads = AtomicInteger(0)
         val inserts = AtomicInteger(0)
 
         override suspend fun insert(word: LearnedWord): Long {
             inserts.incrementAndGet()
             return 0
         }
+
         override suspend fun update(word: LearnedWord) = Unit
         override suspend fun findByWord(word: String): LearnedWord? = null
+
         override suspend fun getWordsWithPrefix(prefix: String, upperBound: String, limit: Int): List<LearnedWord> {
-            queries.incrementAndGet()
-            if (delayMs > 0) Thread.sleep(delayMs)
+            reads.incrementAndGet()
             return words.filter { it.word.startsWith(prefix) }.take(limit)
         }
+
         override fun getAllWordsFlow(): Flow<List<LearnedWord>> = flowOf(emptyList())
-        override suspend fun getTopWords(limit: Int): List<LearnedWord> = emptyList()
+
+        override suspend fun getTopWords(limit: Int): List<LearnedWord> {
+            reads.incrementAndGet()
+            if (delayMs > 0) Thread.sleep(delayMs)
+            return words.take(limit)
+        }
+
         override suspend fun delete(word: LearnedWord) = Unit
         override suspend fun deleteByWord(word: String): Int = 0
         override suspend fun deleteAll() = Unit
@@ -55,81 +59,88 @@ class SuggestionEngineTest {
         `when`(prefs.getBoolean(SuggestionEngine.PREF_LEARN_NEW_WORDS, true)).thenReturn(true)
     }
 
-    private fun engine(dao: LearnedWordDao, deliver: ((() -> Unit) -> Unit)? = null) =
-        SuggestionEngine(mock(Context::class.java), prefs, { dao }, deliver)
+    private fun engine(dao: LearnedWordDao) =
+        SuggestionEngine(mock(Context::class.java), prefs, { dao })
 
     @Test
-    fun emptyOrShortPrefixReturnsNothing() {
+    fun lookupNeverTouchesStorage() {
+        val dao = FakeDao()
+        val suggestions = engine(dao).suggestionsFor("th")
+
+        assertTrue(suggestions.contains("the"))
+        assertEquals("a suggestion must not read the database", 0, dao.reads.get())
+    }
+
+    @Test
+    fun warmUpReturnsImmediatelyAndLoadsInTheBackground() {
+        val dao = FakeDao(listOf(LearnedWord(word = "thistle")), delayMs = 400)
+        val engine = engine(dao)
+
+        val started = System.nanoTime()
+        engine.warmUp()
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("warmUp blocked for ${elapsedMs}ms", elapsedMs < 50)
+
+        val deadline = System.currentTimeMillis() + 5000
+        while (System.currentTimeMillis() < deadline) {
+            if (engine.suggestionsFor("th").contains("thistle")) return
+            Thread.sleep(25)
+        }
+        throw AssertionError("learned word never reached the in-memory dictionary")
+    }
+
+    @Test
+    fun learnedWordsOutrankDictionaryMatches() {
+        val dao = FakeDao(listOf(LearnedWord(word = "thistle", frequency = 5)))
+        val engine = engine(dao)
+        engine.warmUp()
+
+        val deadline = System.currentTimeMillis() + 5000
+        var first: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            first = engine.suggestionsFor("th").firstOrNull()
+            if (first == "thistle") break
+            Thread.sleep(25)
+        }
+        assertEquals("thistle", first)
+    }
+
+    @Test
+    fun learningAWordMakesItSuggestibleStraightAway() {
         val engine = engine(FakeDao())
-        var result: List<String>? = null
-        engine.requestSuggestions("", { result = it })
-        assertTrue(result!!.isEmpty())
-        engine.requestSuggestions("a", { result = it })
-        assertTrue(result!!.isEmpty())
+        engine.learnWord("thistle")
+
+        assertTrue(engine.suggestionsFor("th").contains("thistle"))
+    }
+
+    @Test
+    fun learningWritesToStorageInTheBackground() {
+        val dao = FakeDao()
+        engine(dao).learnWord("testing")
+
+        val deadline = System.currentTimeMillis() + 3000
+        while (System.currentTimeMillis() < deadline && dao.inserts.get() == 0) {
+            Thread.sleep(20)
+        }
+        assertEquals(1, dao.inserts.get())
     }
 
     @Test
     fun suggestionsDisabledReturnsNothing() {
         `when`(prefs.getBoolean(SuggestionEngine.PREF_SUGGESTIONS, true)).thenReturn(false)
+        assertTrue(engine(FakeDao()).suggestionsFor("th").isEmpty())
+    }
+
+    @Test
+    fun shortPrefixReturnsNothing() {
         val engine = engine(FakeDao())
-        var result: List<String>? = null
-        engine.requestSuggestions("th", { result = it })
-        assertTrue(result!!.isEmpty())
+        assertTrue(engine.suggestionsFor("").isEmpty())
+        assertTrue(engine.suggestionsFor("t").isEmpty())
     }
 
     @Test
-    fun dictionaryMatchesArriveSynchronously() {
-        val engine = engine(FakeDao())
-        var result: List<String>? = null
-        engine.requestSuggestions("th", { result = it })
-        assertTrue(result!!.contains("the"))
-    }
-
-    @Test
-    fun learnedWordsAreMergedInLater() {
-        val dao = FakeDao(listOf(LearnedWord(word = "thistle")))
-        val engine = engine(dao, deliver = { it() })
-        val latch = CountDownLatch(1)
-        val last = AtomicReference<List<String>>(emptyList())
-
-        engine.requestSuggestions("th") {
-            last.set(it)
-            if (it.contains("thistle")) latch.countDown()
-        }
-
-        assertTrue("learned word never arrived", latch.await(5, TimeUnit.SECONDS))
-        assertEquals("thistle", last.get().first())
-        assertTrue(last.get().size <= 3)
-    }
-
-    @Test
-    fun slowDatabaseDoesNotBlockTheCaller() {
-        val dao = FakeDao(listOf(LearnedWord(word = "theatre")), delayMs = 800)
-        val engine = engine(dao, deliver = { it() })
-        val latch = CountDownLatch(1)
-
-        val started = System.nanoTime()
-        engine.requestSuggestions("th") { if (it.contains("theatre")) latch.countDown() }
-        val elapsedMs = (System.nanoTime() - started) / 1_000_000
-
-        assertTrue("requestSuggestions blocked for ${elapsedMs}ms", elapsedMs < 150)
-        assertTrue("database result never arrived", latch.await(5, TimeUnit.SECONDS))
-    }
-
-    @Test
-    fun newerRequestSupersedesAnOlderOne() {
-        val dao = FakeDao(listOf(LearnedWord(word = "theatre")), delayMs = 300)
-        val engine = engine(dao, deliver = { it() })
-        val stale = AtomicInteger(0)
-        val fresh = CountDownLatch(1)
-
-        engine.requestSuggestions("th") { if (it.contains("theatre")) stale.incrementAndGet() }
-        Thread.sleep(50)
-        engine.requestSuggestions("th") { if (it.contains("theatre")) fresh.countDown() }
-
-        assertTrue(fresh.await(5, TimeUnit.SECONDS))
-        Thread.sleep(700)
-        assertEquals("a superseded request still delivered results", 0, stale.get())
+    fun atMostThreeSuggestions() {
+        assertTrue(engine(FakeDao()).suggestionsFor("th").size <= 3)
     }
 
     @Test
@@ -150,5 +161,15 @@ class SuggestionEngineTest {
         engine(dao).learnWord("testing")
         Thread.sleep(300)
         assertEquals(0, dao.inserts.get())
+    }
+
+    @Test
+    fun clearingRemovesLearnedWords() {
+        val engine = engine(FakeDao())
+        engine.learnWord("thistle")
+        assertTrue(engine.suggestionsFor("th").contains("thistle"))
+
+        engine.clearLearnedWords()
+        assertTrue(engine.suggestionsFor("th").none { it == "thistle" })
     }
 }

@@ -34,7 +34,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         super.onCreate()
         keyboard = KeyGuardKeyboard(this)
         try {
-            suggestionEngine = SuggestionEngine(this)
+            suggestionEngine = SuggestionEngine(this).also { it.warmUp() }
         } catch (e: Exception) {
             Log.e(TAG, "Suggestion engine unavailable; continuing without suggestions", e)
         }
@@ -273,13 +273,9 @@ class KeyGuardInputMethodService : InputMethodService() {
             return
         }
 
-        val word = currentWord.toString()
-        engine.requestSuggestions(word) { suggestions ->
-            // Drop results that arrive after the user moved on.
-            if (!mustNotSuggest && currentWord.toString() == word) {
-                view.updateSuggestions(suggestions)
-            }
-        }
+        // In-memory lookup: no storage read, so the bar updates on every
+        // keystroke without waiting and without flickering.
+        view.updateSuggestions(engine.suggestionsFor(currentWord.toString()))
     }
 
     companion object {

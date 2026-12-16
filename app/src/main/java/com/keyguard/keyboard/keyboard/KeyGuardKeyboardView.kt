@@ -7,27 +7,50 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import com.keyguard.keyboard.R
 
 /**
  * Custom view for rendering the keyboard.
- * Handles drawing, touch events, and visual feedback.
  *
- * Layout is derived from the key list every measure pass, so a layout with a
- * different number of rows (the five-row phone keypad) is always fully visible
- * and every row is scaled to fit the view width.
+ * Touch handling follows what production Android keyboards do:
+ *
+ * - A key is committed the moment its pointer goes down, not when it lifts.
+ *   Committing on lift loses characters and reverses order during rollover
+ *   typing: with "w" down and "o" pressed next, releasing "o" before "w"
+ *   emitted "ow", and a press that never produced a clean lift emitted nothing
+ *   at all. Committing on down makes the emitted order the press order and
+ *   makes a character impossible to drop.
+ * - Every pointer is tracked by id, so two thumbs landing at once, or a second
+ *   finger going down while the first is still held, each produce their own
+ *   key press instead of overwriting one shared "current key".
+ * - Movement only changes the highlight, and only once it exceeds the system
+ *   touch slop, so a small jitter during a fast tap does not flicker the key.
+ * - Key repeat belongs to the pointer that started it.
  */
 class KeyGuardKeyboardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
+
+    /** One finger holding one key. */
+    private class Press(
+        val pointerId: Int,
+        val key: KeyGuardKeyboard.Key,
+        val downX: Float,
+        val downY: Float
+    ) {
+        var highlight: KeyGuardKeyboard.Key? = key
+        var repeat: Runnable? = null
+    }
 
     private lateinit var keyboard: KeyGuardKeyboard
     private var keys: List<KeyGuardKeyboard.Key> = emptyList()
@@ -44,6 +67,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     /** Width from the last measure pass; `width` is 0 until the view is laid out. */
     private var contentWidth: Float = 0f
+
+    private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
 
     // Paints
     private val keyPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -63,33 +88,31 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var activeKeyBgColor: Int = 0
 
     // State
-    private var pressedKey: KeyGuardKeyboard.Key? = null
+    private val presses = LinkedHashMap<Int, Press>()
     private var currentSuggestions: List<String> = emptyList()
     private var selectedSuggestionIndex: Int = -1
 
-    // Key repeat handling
     private val handler = Handler(Looper.getMainLooper())
-    private var isRepeating: Boolean = false
-    private val keyRepeatRunnable = object : Runnable {
-        override fun run() {
-            val key = pressedKey ?: return
-            if (key.isRepeatable && isRepeating) {
-                handleKeyPress(key)
-                handler.postDelayed(this, KEY_REPEAT_DELAY)
-            }
-        }
-    }
 
-    // Preferences
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
 
     companion object {
-        private const val KEY_REPEAT_DELAY = 50L // milliseconds
-        private const val KEY_REPEAT_START_DELAY = 500L
+        private const val KEY_REPEAT_DELAY = 50L
+        private const val KEY_REPEAT_START_DELAY = 400L
         private const val SUGGESTION_BAR_HEIGHT_DP = 40f
         private const val KEY_HEIGHT_DP = 50f
         private const val MIN_KEY_HEIGHT_DP = 28f
+    }
+
+    private inner class RepeatRunnable(private val pointerId: Int) : Runnable {
+        override fun run() {
+            val press = presses[pointerId] ?: return
+            if (!press.key.isRepeatable) return
+            if (press.highlight?.code != press.key.code) return
+            handleKeyPress(press.key)
+            handler.postDelayed(this, KEY_REPEAT_DELAY)
+        }
     }
 
     init {
@@ -177,6 +200,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     fun updateSuggestions(suggestions: List<String>) {
+        if (currentSuggestions == suggestions) return
         currentSuggestions = suggestions
         selectedSuggestionIndex = -1
         invalidate()
@@ -191,12 +215,14 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     fun getVisibleSuggestions(): List<String> = currentSuggestions
 
+    /** Number of fingers currently holding a key. */
+    fun getActivePressCount(): Int = presses.size
+
+    // ---- Layout ---------------------------------------------------------
+
     private fun rowCount(): Int =
         if (keys.isEmpty()) 4 else keys.maxOf { it.row } + 1
 
-    /**
-     * Width of a 1-unit key that lets the widest row fit inside [available].
-     */
     private fun computeKeyWidth(available: Float): Float {
         if (keys.isEmpty() || available <= 0f) return available / 10f
         var widest = Float.MAX_VALUE
@@ -221,13 +247,10 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         contentWidth = width.toFloat()
         keyWidth = computeKeyWidth(contentWidth - edgePadding * 2)
         val rows = rowCount().coerceAtLeast(1)
-        // Top padding, suggestion bar, the gap before the first row, the rows
-        // themselves with a gap between each, and the bottom padding.
         val chrome = suggestionBarHeight + edgePadding * 2 + rowSpacing * rows
 
         val naturalHeight = baseKeyHeight * rows + chrome
         val height = if (availableHeight > 0 && naturalHeight > availableHeight) {
-            // Shrink keys so every row stays on screen instead of clipping the last one.
             keyHeight = ((availableHeight - chrome) / rows).coerceAtLeast(dp(MIN_KEY_HEIGHT_DP))
             keyHeight * rows + chrome
         } else {
@@ -239,6 +262,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     private fun firstRowTop(): Float = edgePadding + suggestionBarHeight + rowSpacing
+
+    // ---- Drawing --------------------------------------------------------
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -289,7 +314,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             val actualWidth = keyWidth * key.width
 
             val bgColor = when {
-                pressedKey == key -> keyPressedColor
+                isHighlighted(key) -> keyPressedColor
                 key.isActive -> activeKeyBgColor
                 key.isModifier -> specialKeyBgColor
                 else -> keyBgColor
@@ -311,63 +336,102 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun isHighlighted(key: KeyGuardKeyboard.Key): Boolean =
+        presses.values.any { it.highlight?.code == key.code && it.highlight?.row == key.row }
+
+    // ---- Touch ----------------------------------------------------------
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x
-        val y = event.y
-
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (y < edgePadding + suggestionBarHeight && currentSuggestions.isNotEmpty()) {
-                    val index = (x / (contentWidth / currentSuggestions.size)).toInt()
-                    if (index in currentSuggestions.indices) {
-                        selectedSuggestionIndex = index
-                        invalidate()
-                        handleSuggestionTap(currentSuggestions[index])
-                    }
-                    return true
-                }
-
-                pressedKey = findKeyAt(x, y)
-                pressedKey?.let { key ->
-                    invalidate()
-                    if (key.isRepeatable) {
-                        isRepeating = true
-                        handler.postDelayed(keyRepeatRunnable, KEY_REPEAT_START_DELAY)
-                    }
-                }
-                return true
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                onPointerDown(event.getPointerId(index), event.getX(index), event.getY(index))
             }
 
             MotionEvent.ACTION_MOVE -> {
-                val key = findKeyAt(x, y)
-                if (key != pressedKey) {
-                    pressedKey = key
-                    invalidate()
+                for (i in 0 until event.pointerCount) {
+                    onPointerMove(event.getPointerId(i), event.getX(i), event.getY(i))
                 }
-                return true
             }
 
-            MotionEvent.ACTION_UP -> {
-                handler.removeCallbacks(keyRepeatRunnable)
-                isRepeating = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                onPointerUp(event.getPointerId(index))
+            }
 
-                val key = pressedKey
-                pressedKey = null
+            MotionEvent.ACTION_CANCEL -> cancelAllPresses()
+        }
+        return true
+    }
+
+    /**
+     * A finger landed. Commit its key now: this is what keeps fast typing in
+     * press order and stops a key from being lost when the finger lifts after
+     * the next one has already gone down.
+     */
+    private fun onPointerDown(pointerId: Int, x: Float, y: Float) {
+        if (y < edgePadding + suggestionBarHeight && currentSuggestions.isNotEmpty()) {
+            val index = (x / (contentWidth / currentSuggestions.size)).toInt()
+            if (index in currentSuggestions.indices) {
+                selectedSuggestionIndex = index
                 invalidate()
-                key?.let { handleKeyPress(it) }
-                return true
+                handleSuggestionTap(currentSuggestions[index])
             }
-
-            MotionEvent.ACTION_CANCEL -> {
-                handler.removeCallbacks(keyRepeatRunnable)
-                isRepeating = false
-                pressedKey = null
-                invalidate()
-                return true
-            }
+            return
         }
 
-        return super.onTouchEvent(event)
+        val key = findKeyAt(x, y) ?: return
+        val press = Press(pointerId, key, x, y)
+        presses[pointerId] = press
+
+        handleKeyPress(key)
+
+        if (key.isRepeatable) {
+            val runnable = RepeatRunnable(pointerId)
+            press.repeat = runnable
+            handler.postDelayed(runnable, KEY_REPEAT_START_DELAY)
+        }
+
+        invalidate()
+    }
+
+    /**
+     * Movement only moves the highlight, and only past the system touch slop,
+     * so jitter during a fast tap does not flicker the key. Nothing is
+     * committed here: the key already went down.
+     */
+    private fun onPointerMove(pointerId: Int, x: Float, y: Float) {
+        val press = presses[pointerId] ?: return
+
+        val dx = x - press.downX
+        val dy = y - press.downY
+        if (dx * dx + dy * dy <= (touchSlop * touchSlop).toFloat()) return
+
+        val key = findKeyAt(x, y)
+        if (key?.code == press.highlight?.code && key?.row == press.highlight?.row) return
+
+        press.highlight = key
+        if (key?.code != press.key.code) {
+            press.repeat?.let { handler.removeCallbacks(it) }
+            press.repeat = null
+        }
+        invalidate()
+    }
+
+    private fun onPointerUp(pointerId: Int) {
+        val press = presses.remove(pointerId) ?: return
+        press.repeat?.let { handler.removeCallbacks(it) }
+        press.repeat = null
+        invalidate()
+    }
+
+    private fun cancelAllPresses() {
+        for (press in presses.values) {
+            press.repeat?.let { handler.removeCallbacks(it) }
+            press.repeat = null
+        }
+        presses.clear()
+        invalidate()
     }
 
     /** Key under (x, y), using the same geometry as [onDraw]. */
@@ -397,11 +461,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private fun handleKeyPress(key: KeyGuardKeyboard.Key) {
         val service = context as? KeyGuardInputMethodService ?: return
 
-        if (prefs.getBoolean("key_vibration", true)) {
-            performHapticFeedback(
-                HapticFeedbackConstants.KEYBOARD_TAP,
-                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-            )
+        if (shouldVibrate()) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
 
         when (key.code) {
@@ -412,6 +473,17 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             KeyGuardKeyboard.KEYCODE_SPACE -> service.handleSpace()
             else -> service.onKey(key.code)
         }
+    }
+
+    /** Haptics need both the keyboard switch and the system touch-feedback setting. */
+    private fun shouldVibrate(): Boolean {
+        val appSetting = prefs.getBoolean("key_vibration", true)
+        val systemHaptic = try {
+            Settings.System.getInt(context.contentResolver, "haptic_feedback_enabled", 1)
+        } catch (e: Exception) {
+            1
+        }
+        return InputPolicies.shouldVibrate(appSetting, systemHaptic)
     }
 
     private fun handleSuggestionTap(suggestion: String) {

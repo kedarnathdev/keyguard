@@ -123,6 +123,16 @@ class InputPoliciesTest {
         assertEquals(null, InputPolicies.textToCommit(0x1FFFF, false))
     }
 
+    // ---- Haptics --------------------------------------------------------
+
+    @Test
+    fun hapticsNeedBothTheAppSwitchAndTheSystemSetting() {
+        assertTrue(InputPolicies.shouldVibrate(appSetting = true, systemHapticEnabled = 1))
+        assertFalse(InputPolicies.shouldVibrate(appSetting = false, systemHapticEnabled = 1))
+        assertFalse("system touch feedback is off", InputPolicies.shouldVibrate(true, 0))
+        assertFalse(InputPolicies.shouldVibrate(false, 0))
+    }
+
     // ---- Password / privacy --------------------------------------------
 
     @Test
