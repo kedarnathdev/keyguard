@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Clipboard history: a clipboard button in the toolbar opens a panel of recent
+  copies. Tap a clip to paste it, pin one so it survives clearing and eviction,
+  delete a single clip, or clear every unpinned clip. The last 20 unpinned
+  clips are kept and unpinned clips expire after 12 hours; pinned clips stay
+  until deleted. History is captured when the keyboard appears and whenever the
+  clipboard changes while it is up, and is never captured in a password or
+  no-personalized-learning field. Text only, stored on the device
+- A Clipboard history switch in Settings > Keyboard
+
 ### Fixed
 - Settings and the keyboard read different preference files: the settings
   screen wrote to the framework default while the keyboard, suggestions,

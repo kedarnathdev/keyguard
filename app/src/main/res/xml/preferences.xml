@@ -38,6 +38,13 @@
         android:title="@string/settings_keyboard_section"
         app:iconSpaceReserved="false">
 
+        <SwitchPreferenceCompat
+            android:key="clipboard_history_enabled"
+            android:title="@string/settings_clipboard_history"
+            android:summary="@string/settings_clipboard_history_summary"
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
+
         <ListPreference
             android:key="keyboard_theme"
             android:title="@string/settings_keyboard_theme"

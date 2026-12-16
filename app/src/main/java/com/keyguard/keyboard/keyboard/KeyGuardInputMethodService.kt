@@ -1,5 +1,8 @@
 package com.keyguard.keyboard.keyboard
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
@@ -7,8 +10,11 @@ import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.content.ClipData
+import com.keyguard.keyboard.KeyGuardApplication
 import com.keyguard.keyboard.MainActivity
 import com.keyguard.keyboard.R
 import java.util.Locale
@@ -26,6 +32,8 @@ class KeyGuardInputMethodService : InputMethodService() {
     private var keyboardView: KeyGuardKeyboardView? = null
     private var suggestionEngine: SuggestionEngine? = null
     private var autocorrectEngine: AutocorrectEngine? = null
+    private var clipboardPanel: ClipboardPanelView? = null
+    private var clipboardHistory: ClipboardHistory? = null
 
     private val currentWord = StringBuilder()
 
@@ -42,6 +50,12 @@ class KeyGuardInputMethodService : InputMethodService() {
         } catch (e: Exception) {
             Log.e(TAG, "Suggestion engine unavailable; continuing without suggestions", e)
         }
+        clipboardHistory = try {
+            ClipboardHistory(getSharedPreferences(KeyGuardApplication.PREFS_NAME, Context.MODE_PRIVATE))
+        } catch (e: Exception) {
+            Log.e(TAG, "Clipboard history unavailable", e)
+            null
+        }
         try {
             autocorrectEngine = AutocorrectEngine(this)
         } catch (e: Exception) {
@@ -50,6 +64,7 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        stopClipboardWatch()
         keyboardView?.dismissPreview()
         suggestionEngine?.destroy()
         suggestionEngine = null
@@ -68,7 +83,31 @@ class KeyGuardInputMethodService : InputMethodService() {
             view.setKeyboard(kb)
             suggestionEngine?.let { view.setSuggestionEngine(it) }
             keyboardView = view
-            view
+
+            val panel = ClipboardPanelView(this, clipboardPanelListener).apply {
+                visibility = View.GONE
+                setTheme(view.getTheme())
+            }
+            clipboardPanel = panel
+
+            // The panel sits over the keys at the keyboard's own height, so
+            // opening it never changes how tall the keyboard is.
+            val container = FrameLayout(this)
+            container.addView(
+                view,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            container.addView(
+                panel,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            container
         } catch (e: Exception) {
             Log.e(TAG, "Failed to build keyboard view", e)
             fallbackView()
@@ -108,9 +147,13 @@ class KeyGuardInputMethodService : InputMethodService() {
         keyboardView?.refreshTheme()
         keyboardView?.updateKeyboard()
         keyboardView?.clearSuggestions()
+        hideClipboardPanel()
+        startClipboardWatch()
     }
 
     override fun onFinishInput() {
+        stopClipboardWatch()
+        hideClipboardPanel()
         currentWord.clear()
         keyboardView?.clearSuggestions()
         keyboardView?.dismissPreview()
@@ -142,6 +185,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         }
 
         keyboardView?.updateKeyboard()
+        updateClipboardAvailability()
     }
 
     /**
@@ -166,7 +210,169 @@ class KeyGuardInputMethodService : InputMethodService() {
             KeyGuardKeyboard.KEYCODE_EMOJI -> toggleEmojiMode(kb)
             KeyGuardKeyboard.KEYCODE_SETTINGS -> openSettings()
             KeyGuardKeyboard.KEYCODE_HIDE -> requestHideSelf(0)
+            KeyGuardKeyboard.KEYCODE_CLIPBOARD -> toggleClipboardPanel()
             else -> commitCharacter(kb, code)
+        }
+    }
+
+    // ---- Clipboard ------------------------------------------------------
+
+    private val clipboardManager: ClipboardManager?
+        get() = try {
+            getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        } catch (e: Exception) {
+            null
+        }
+
+    /** Reads the clipboard whenever something new is copied while we are up. */
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClipboard()
+    }
+
+    private var watchingClipboard = false
+
+    private fun startClipboardWatch() {
+        if (mustNotLearn) return
+        val history = clipboardHistory ?: return
+        if (!history.isEnabled()) return
+        val manager = clipboardManager ?: return
+        if (!watchingClipboard) {
+            try {
+                manager.addPrimaryClipChangedListener(clipListener)
+                watchingClipboard = true
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not watch the clipboard", e)
+            }
+        }
+        // A clip copied before the keyboard came up is still the one a person
+        // wants, so read the current clipboard as well.
+        captureClipboard()
+    }
+
+    private fun stopClipboardWatch() {
+        if (!watchingClipboard) return
+        try {
+            clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        } catch (e: Exception) {
+            // Nothing to undo if the service is already gone.
+        }
+        watchingClipboard = false
+    }
+
+    /**
+     * Store the current clipboard text.
+     *
+     * Never in a password or no-personalized-learning field: a privacy
+     * keyboard must not keep a copy of a credential. Text only - images and
+     * content URIs are ignored rather than stored as opaque data.
+     */
+    private fun captureClipboard() {
+        if (mustNotLearn) return
+        val history = clipboardHistory ?: return
+        if (!history.isEnabled()) return
+
+        val clip = try {
+            clipboardManager?.primaryClip
+        } catch (e: Exception) {
+            null
+        } ?: return
+        if (!clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return
+
+        val text = try {
+            clip.getItemAt(0)?.coerceToText(this)?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        if (text.isNullOrBlank()) return
+        history.capture(text)
+    }
+
+    private fun updateClipboardAvailability() {
+        val enabled = !mustNotLearn && clipboardHistory?.isEnabled() == true
+        keyboardView?.setClipboardEnabled(enabled)
+    }
+
+    private fun toggleClipboardPanel() {
+        if (clipboardPanel?.visibility == View.VISIBLE) {
+            hideClipboardPanel()
+        } else {
+            showClipboardPanel()
+        }
+    }
+
+    private fun showClipboardPanel() {
+        if (mustNotLearn) return
+        val panel = clipboardPanel ?: return
+        val view = keyboardView ?: return
+        val history = clipboardHistory ?: return
+
+        // A clip copied while the keyboard was down still belongs in the list.
+        captureClipboard()
+
+        panel.setTheme(view.getTheme())
+        panel.bind(history.entries())
+        val params = panel.layoutParams as? FrameLayout.LayoutParams
+        if (params != null && view.measuredHeight > 0) {
+            params.height = view.measuredHeight
+            panel.layoutParams = params
+        }
+        panel.visibility = View.VISIBLE
+        panel.requestLayout()
+        if (shouldVibrate()) {
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+    }
+
+    private fun hideClipboardPanel() {
+        val panel = clipboardPanel ?: return
+        if (panel.visibility == View.GONE) return
+        panel.visibility = View.GONE
+    }
+
+    private fun refreshClipboardPanel() {
+        val panel = clipboardPanel ?: return
+        val history = clipboardHistory ?: return
+        panel.bind(history.entries())
+    }
+
+    private fun shouldVibrate(): Boolean = InputPolicies.shouldVibrate(
+        getSharedPreferences(KeyGuardApplication.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean("key_vibration", true),
+        1
+    )
+
+    private val clipboardPanelListener = object : ClipboardPanelView.Listener {
+        override fun onPaste(text: String) {
+            val ic = currentInputConnection ?: return
+            // Put it back on the system clipboard as well, so a paste anywhere
+            // else in the session still works.
+            try {
+                clipboardManager?.setPrimaryClip(ClipData.newPlainText("KeyGuard", text))
+            } catch (e: Exception) {
+                // Some OEM builds refuse writes from an IME; the paste below
+                // is what the person asked for either way.
+            }
+            commitText(ic, text)
+            hideClipboardPanel()
+        }
+
+        override fun onDelete(id: Long) {
+            clipboardHistory?.delete(id)
+            refreshClipboardPanel()
+        }
+
+        override fun onTogglePin(id: Long) {
+            clipboardHistory?.togglePinned(id)
+            refreshClipboardPanel()
+        }
+
+        override fun onClearUnpinned() {
+            clipboardHistory?.clearUnpinned()
+            refreshClipboardPanel()
+        }
+
+        override fun onClose() {
+            hideClipboardPanel()
         }
     }
 

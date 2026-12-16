@@ -22,6 +22,11 @@
     <string name="settings_keyboard_section">Keyboard</string>
     <string name="settings_keyboard_theme">Keyboard theme</string>
     <string name="settings_keyboard_theme_summary">Colours for the keys, toolbar, suggestions and key popup</string>
+    <string name="settings_clipboard_history">Clipboard history</string>
+    <string name="settings_clipboard_history_summary">Keep the last things you copy on this device. Pinned clips are kept until you delete them.</string>
+    <string name="clipboard_title">Clipboard</string>
+    <string name="clipboard_empty">Nothing copied yet</string>
+    <string name="clipboard_clear">Clear</string>
     <string name="theme_follow_system">Follow system</string>
     <string name="theme_gboard_dark">Gboard Dark</string>
     <string name="theme_gboard_light">Gboard Light</string>

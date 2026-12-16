@@ -1,0 +1,208 @@
+package com.keyguard.keyboard.keyboard
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * The clipboard panel that replaces the keys while it is open.
+ *
+ * It is built in code rather than inflated from XML so it can be themed with
+ * whatever palette the keyboard is wearing, and it rebuilds its rows only when
+ * the history changes - the keyboard's own draw path is untouched.
+ *
+ * What it offers, which is what a phone keyboard's clipboard is expected to do:
+ * tap a clip to paste it, pin a clip so it survives clearing and eviction,
+ * delete one clip, clear every unpinned clip, and see how many clips are held.
+ */
+class ClipboardPanelView(
+    context: Context,
+    private val listener: Listener
+) : LinearLayout(context) {
+
+    interface Listener {
+        fun onPaste(text: String)
+        fun onDelete(id: Long)
+        fun onTogglePin(id: Long)
+        fun onClearUnpinned()
+        fun onClose()
+    }
+
+    private val header: LinearLayout = LinearLayout(context)
+    private val title: TextView = TextView(context)
+    private val countLabel: TextView = TextView(context)
+    private val clearButton: TextView = TextView(context)
+    private val closeButton: TextView = TextView(context)
+    private val scroll: ScrollView = ScrollView(context)
+    private val rows: LinearLayout = LinearLayout(context)
+    private val empty: TextView = TextView(context)
+
+    private var theme: KeyboardTheme = KeyboardThemes.gboardDark
+
+    init {
+        orientation = VERTICAL
+        setPadding(dp(8f), dp(6f), dp(8f), dp(4f))
+
+        buildHeader()
+        buildBody()
+    }
+
+    private fun buildHeader() {
+        header.orientation = HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(8f), 0, dp(4f), 0)
+
+        title.text = "Clipboard"
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        title.setTypeface(title.typeface, Typeface.BOLD)
+        title.gravity = Gravity.CENTER_VERTICAL
+
+        countLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        countLabel.setPadding(dp(8f), 0, 0, 0)
+        countLabel.gravity = Gravity.CENTER_VERTICAL
+
+        clearButton.text = "Clear"
+        clearButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        clearButton.gravity = Gravity.CENTER
+        clearButton.setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+        clearButton.contentDescription = "Clear copied items that are not pinned"
+        clearButton.setOnClickListener { listener.onClearUnpinned() }
+
+        closeButton.text = "\u2715"
+        closeButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        closeButton.gravity = Gravity.CENTER
+        closeButton.setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+        closeButton.contentDescription = "Close the clipboard and go back to the keys"
+        closeButton.setOnClickListener { listener.onClose() }
+
+        header.addView(title, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        header.addView(countLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        header.addView(View(context), LayoutParams(0, 1, 1f))
+        header.addView(clearButton, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        header.addView(closeButton, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(44f)))
+    }
+
+    private fun buildBody() {
+        rows.orientation = VERTICAL
+        scroll.isFillViewport = true
+        scroll.addView(rows, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        empty.gravity = Gravity.CENTER
+        empty.text = "Nothing copied yet.\nCopy something and it will appear here."
+
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(empty, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    /** Paint the panel in the keyboard's current theme. */
+    fun setTheme(theme: KeyboardTheme) {
+        this.theme = theme
+        setBackgroundColor(theme.keyboardBackground)
+        title.setTextColor(theme.keyText)
+        countLabel.setTextColor(theme.keyHintText)
+        clearButton.setTextColor(theme.keyText)
+        closeButton.setTextColor(theme.keyText)
+        empty.setTextColor(theme.keyHintText)
+        for (index in 0 until rows.childCount) {
+            styleRow(rows.getChildAt(index) as LinearLayout)
+        }
+    }
+
+    /** Show these clips, newest pinned first. */
+    fun bind(entries: List<ClipboardHistory.Entry>) {
+        rows.removeAllViews()
+        empty.visibility = if (entries.isEmpty()) VISIBLE else GONE
+        scroll.visibility = if (entries.isEmpty()) GONE else VISIBLE
+
+        val pinned = entries.count { it.pinned }
+        countLabel.text = when {
+            entries.isEmpty() -> ""
+            pinned > 0 -> "${entries.size} \u00b7 $pinned pinned"
+            else -> "${entries.size}"
+        }
+
+        for (entry in entries) {
+            rows.addView(buildRow(entry), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun buildRow(entry: ClipboardHistory.Entry): LinearLayout {
+        val row = LinearLayout(context)
+        row.orientation = HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(10f), dp(8f), dp(4f), dp(8f))
+        row.tag = entry.id
+
+        val text = TextView(context)
+        text.text = entry.text.replace('\n', ' ')
+        text.maxLines = 2
+        text.ellipsize = TextUtils.TruncateAt.END
+        text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        text.setTextColor(theme.keyText)
+        text.setPadding(0, 0, dp(8f), 0)
+
+        val pin = TextView(context)
+        pin.text = if (entry.pinned) "\u2605" else "\u2606"
+        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        pin.gravity = Gravity.CENTER
+        pin.setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+        pin.contentDescription = if (entry.pinned) "Unpin this clip" else "Pin this clip"
+        pin.setTextColor(if (entry.pinned) theme.activeKeyBackground else theme.keyHintText)
+        pin.setOnClickListener { listener.onTogglePin(entry.id) }
+
+        val delete = TextView(context)
+        delete.text = "\u2715"
+        delete.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        delete.gravity = Gravity.CENTER
+        delete.setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+        delete.contentDescription = "Delete this clip"
+        delete.setTextColor(theme.keyHintText)
+        delete.setOnClickListener { listener.onDelete(entry.id) }
+
+        row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(pin, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        row.addView(delete, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        row.setOnClickListener { listener.onPaste(entry.text) }
+        row.setOnLongClickListener {
+            listener.onTogglePin(entry.id)
+            true
+        }
+
+        styleRow(row)
+        return row
+    }
+
+    private fun styleRow(row: LinearLayout) {
+        val background = GradientDrawable().apply {
+            setColor(theme.keyBackground)
+            cornerRadius = dp(8f).toFloat()
+        }
+        row.background = background
+        val params = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        params.bottomMargin = dp(4f)
+        row.layoutParams = params
+    }
+
+    /** How many clip rows are on screen, for tests. */
+    fun getRowCount(): Int = rows.childCount
+
+    /** The clip text of a row, for tests. */
+    fun getRowText(index: Int): String? =
+        (rows.getChildAt(index) as? LinearLayout)?.getChildAt(0)?.let { (it as TextView).text?.toString() }
+
+    private fun dp(value: Float): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics
+    ).toInt()
+}

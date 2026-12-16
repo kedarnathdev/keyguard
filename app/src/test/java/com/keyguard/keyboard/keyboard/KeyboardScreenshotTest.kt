@@ -9,7 +9,9 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -104,6 +106,47 @@ class KeyboardScreenshotTest {
     @Test
     fun renderCapsLock() {
         render("caps", shifted = true)
+    }
+
+    /** The clipboard panel, opened the way the toolbar button opens it. */
+    @Test
+    fun renderClipboardPanel() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+            .edit().clear().putString(KeyboardThemes.PREF_KEY, KeyboardThemes.GBOARD_DARK).commit()
+
+        val service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
+        // The toolbar routes through onKey, which needs an editor to talk to.
+        ReflectionHelpers.setField(
+            service,
+            "mInputConnection",
+            object : android.view.inputmethod.InputConnectionWrapper(null, false) {}
+        )
+        val container = service.onCreateInputView()
+        val history = ReflectionHelpers.getField<ClipboardHistory>(service, "clipboardHistory")
+        history.capture("https://github.com/kedarnathdev/keyguard/pull/2")
+        history.capture("Flat 4B, Sunrise Apartments, Kondapur, Hyderabad 500084")
+        history.capture("Thanks, will send the signed APK tonight.")
+        history.setPinned(history.entries().first { it.text.startsWith("Flat 4B") }.id, true)
+        service.onKey(KeyGuardKeyboard.KEYCODE_CLIPBOARD)
+
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(SCREEN_WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(SCREEN_HEIGHT, View.MeasureSpec.AT_MOST)
+        )
+        container.layout(0, 0, SCREEN_WIDTH, container.measuredHeight)
+
+        val screen = Bitmap.createBitmap(SCREEN_WIDTH, SCREEN_HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(screen)
+        canvas.drawColor(Color.parseColor("#0B0B0B"))
+        canvas.save()
+        canvas.translate(0f, (KEYBOARD_BOTTOM - container.measuredHeight).toFloat())
+        container.draw(canvas)
+        canvas.restore()
+
+        val out = outputPath("clipboard")
+        out.outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue("clipboard screenshot was not written", out.length() > 0)
     }
 
     @Test

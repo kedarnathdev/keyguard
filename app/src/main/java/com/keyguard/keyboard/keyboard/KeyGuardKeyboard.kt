@@ -38,6 +38,9 @@ class KeyGuardKeyboard(private val context: Context) {
         /** Toolbar: hide the keyboard. */
         const val KEYCODE_HIDE = -8
 
+        /** Toolbar: open the clipboard history panel. */
+        const val KEYCODE_CLIPBOARD = -9
+
         const val MODE_TEXT = 1
         const val MODE_NUMERIC = 2
         const val MODE_PHONE = 3

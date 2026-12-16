@@ -144,6 +144,9 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private val iconBitmaps = HashMap<Int, Bitmap>(8)
     private var enterIconBitmap: Bitmap? = null
 
+    /** False while the field must not offer clipboard history (passwords). */
+    private var clipboardEnabled: Boolean = true
+
     /** Shift with the bar under it, drawn while caps lock is on. */
     private var capsIconBitmap: Bitmap? = null
 
@@ -232,6 +235,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
          */
         private val TOOLBAR_CODES = intArrayOf(
             KeyGuardKeyboard.KEYCODE_SETTINGS,
+            KeyGuardKeyboard.KEYCODE_CLIPBOARD,
             KeyGuardKeyboard.KEYCODE_HIDE
         )
     }
@@ -334,6 +338,18 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
      * shown, and by the preference listener, so a theme picked in Settings
      * reaches a keyboard that is already on screen.
      */
+    /**
+     * Turn the clipboard button off for fields that must not offer history,
+     * such as password boxes.
+     */
+    fun setClipboardEnabled(enabled: Boolean) {
+        if (clipboardEnabled == enabled) return
+        clipboardEnabled = enabled
+        invalidate()
+    }
+
+    fun isClipboardEnabled(): Boolean = clipboardEnabled
+
     fun refreshTheme() {
         applyTheme()
         buildIcons()
@@ -621,6 +637,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         val slot = contentWidth / TOOLBAR_CODES.size
         for (index in TOOLBAR_CODES.indices) {
             val code = TOOLBAR_CODES[index]
+            if (code == KeyGuardKeyboard.KEYCODE_CLIPBOARD && !clipboardEnabled) continue
             val path = iconBitmaps[code] ?: continue
             val centerX = index * slot + slot / 2f
             if (code == pressedToolbarCode) {
@@ -756,6 +773,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             renderIcon(gearPath(), matrix, false, keyTextColor)
         iconBitmaps[KeyGuardKeyboard.KEYCODE_HIDE] =
             renderIcon(hidePath(), matrix, true, keyTextColor)
+        iconBitmaps[KeyGuardKeyboard.KEYCODE_CLIPBOARD] =
+            renderIcon(clipboardPath(), matrix, true, keyTextColor)
         // The Enter key paints its arrow in the label colour on the accent fill.
         enterIconBitmap = renderIcon(enterPath(), matrix, false, enterIconColor)
         capsIconBitmap = renderIcon(capsPath(), matrix, false, keyTextColor)
@@ -792,6 +811,16 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         lineTo(7.6f, 12.6f)
         lineTo(3f, 12.6f)
         close()
+    }
+
+    /** A clipboard: a body, the clip on top, and two lines of text. */
+    private fun clipboardPath(): Path = Path().apply {
+        addRoundRect(5.4f, 4.6f, 18.6f, 20.8f, 2.4f, 2.4f, Path.Direction.CW)
+        addRect(9.2f, 2.2f, 14.8f, 6.6f, Path.Direction.CW)
+        moveTo(9.2f, 11.4f)
+        lineTo(14.8f, 11.4f)
+        moveTo(9.2f, 15.4f)
+        lineTo(14.8f, 15.4f)
     }
 
     /** The shift arrow with a bar under it: caps lock, not one-shot shift. */
@@ -954,7 +983,9 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         if (contentWidth <= 0f) return 0
         val slot = contentWidth / TOOLBAR_CODES.size
         val index = (x / slot).toInt().coerceIn(0, TOOLBAR_CODES.size - 1)
-        return TOOLBAR_CODES[index]
+        val code = TOOLBAR_CODES[index]
+        if (code == KeyGuardKeyboard.KEYCODE_CLIPBOARD && !clipboardEnabled) return 0
+        return code
     }
 
     /**
@@ -1111,6 +1142,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             KeyGuardKeyboard.KEYCODE_MODE_CHANGE -> service.onKey(KeyGuardKeyboard.KEYCODE_MODE_CHANGE)
             KeyGuardKeyboard.KEYCODE_EMOJI -> service.onKey(KeyGuardKeyboard.KEYCODE_EMOJI)
             KeyGuardKeyboard.KEYCODE_SETTINGS -> service.onKey(KeyGuardKeyboard.KEYCODE_SETTINGS)
+            KeyGuardKeyboard.KEYCODE_CLIPBOARD -> service.onKey(KeyGuardKeyboard.KEYCODE_CLIPBOARD)
             KeyGuardKeyboard.KEYCODE_HIDE -> service.onKey(KeyGuardKeyboard.KEYCODE_HIDE)
             KeyGuardKeyboard.KEYCODE_SPACE -> service.handleSpace()
             else -> if (key.text.isNotEmpty()) service.onText(key.text) else service.onKey(key.code)
