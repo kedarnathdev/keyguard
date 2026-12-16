@@ -3,8 +3,11 @@ package com.keyguard.keyboard.keyboard
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +24,12 @@ import com.keyguard.keyboard.R
 /**
  * Custom view for rendering the keyboard.
  *
+ * Geometry follows the Gboard reference measured off the two screenshots:
+ * a 10-unit grid with a 4.6dp gap and 4.3dp edge padding, a 52dp suggestion
+ * and toolbar strip above the keys, a 36dp digit row, 38dp letter rows and a
+ * 41dp bottom row, with 7dp / 8dp between them. Row heights shrink together
+ * when the input area is shorter, so the rows keep their proportions.
+ *
  * Touch handling follows what production Android keyboards do:
  *
  * - A key is committed the moment its pointer goes down, not when it lifts.
@@ -35,7 +44,8 @@ import com.keyguard.keyboard.R
  *
  * The draw and touch paths are allocation-free per frame: row geometry is
  * computed once per layout pass, the pressed-key lookup is a set membership
- * test, and the system haptic setting is read once instead of once per key.
+ * test, the icon paths are built once, and the system haptic setting is read
+ * once instead of once per key.
  */
 class KeyGuardKeyboardView @JvmOverloads constructor(
     context: Context,
@@ -57,9 +67,16 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     /** Geometry for one row, computed once per layout pass. */
     private class RowLayout(
         val top: Float,
+        val height: Float,
         val keys: List<KeyGuardKeyboard.Key>,
         val startX: Float,
-        val widths: FloatArray
+        val widths: FloatArray,
+        /** Paint for a text key, null when the key draws an icon instead. */
+        val textPaints: Array<Paint?>,
+        /** Text baseline for each key, in view coordinates. */
+        val baselines: FloatArray,
+        /** Icon for a key that draws one, null for text keys. */
+        val icons: Array<Bitmap?>
     )
 
     private lateinit var keyboard: KeyGuardKeyboard
@@ -68,13 +85,17 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var suggestionEngine: SuggestionEngine? = null
 
     private var keyWidth: Float = 0f
-    private var keyHeight: Float = 0f
-    private var baseKeyHeight: Float = 0f
     private var keySpacing: Float = 0f
-    private var rowSpacing: Float = 0f
     private var edgePadding: Float = 0f
-    private var suggestionBarHeight: Float = 0f
+    private var stripHeight: Float = 0f
+    private var stripCenterY: Float = 0f
+    private var bottomPadding: Float = 0f
     private var keyCornerRadius: Float = 0f
+    private var pressInset: Float = 0f
+    private var iconSize: Float = 0f
+
+    private var rowHeights: FloatArray = FloatArray(0)
+    private var rowGaps: FloatArray = FloatArray(0)
 
     /** Width from the last measure pass; `width` is 0 until the view is laid out. */
     private var contentWidth: Float = 0f
@@ -82,10 +103,15 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
 
     private val keyPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val keyTextPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val letterPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val digitPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val specialPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val spacePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val keyHintPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val suggestionPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val suggestionBgPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iconPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iconStrokePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val keyRect: RectF = RectF()
 
     private var keyboardBgColor: Int = 0
@@ -95,16 +121,27 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var keyHintColor: Int = 0
     private var specialKeyBgColor: Int = 0
     private var activeKeyBgColor: Int = 0
+    private var enterKeyBgColor: Int = 0
+    private var enterIconColor: Int = 0
 
     private val presses = LinkedHashMap<Int, Press>()
     private val highlightedCodes = HashSet<Int>(4)
     private var currentSuggestions: List<String> = emptyList()
     private var selectedSuggestionIndex: Int = -1
+    private var pressedToolbarCode: Int = 0
 
     private var preview: KeyPreviewPopup? = null
     private var previewEnabled: Boolean = true
 
     private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * Icons, rendered once at icon size. Drawing a small bitmap is the cheapest
+     * thing a frame can do: no path tessellation, no canvas transform, no paint
+     * state per key.
+     */
+    private val iconBitmaps = HashMap<Int, Bitmap>(8)
+    private var enterIconBitmap: Bitmap? = null
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
@@ -122,12 +159,54 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var hapticObserverRegistered = false
 
     companion object {
+        // Reference metrics, in dp, measured from the Gboard screenshot at the
+        // same screen size KeyGuard runs at.
+        const val STRIP_HEIGHT_DP = 52f
+        const val NUMBER_ROW_HEIGHT_DP = 36f
+        const val LETTER_ROW_HEIGHT_DP = 38f
+        const val BOTTOM_ROW_HEIGHT_DP = 41f
+        const val NUMBER_ROW_GAP_DP = 7f
+        const val ROW_GAP_DP = 8f
+        const val BOTTOM_PADDING_DP = 10f
+        const val EDGE_PADDING_DP = 4.3f
+        const val KEY_GAP_DP = 4.6f
+        const val KEY_CORNER_DP = 5f
+        const val STRIP_CENTER_DP = 21.5f
+
+        const val LETTER_TEXT_DP = 25f
+        const val DIGIT_TEXT_DP = 22f
+        const val SPECIAL_TEXT_DP = 16f
+        const val SPACE_TEXT_DP = 21f
+        const val SUGGESTION_TEXT_DP = 19f
+        const val TOOLBAR_ICON_DP = 19f
+
         private const val KEY_REPEAT_DELAY = 50L
         private const val KEY_REPEAT_START_DELAY = 400L
-        private const val SUGGESTION_BAR_HEIGHT_DP = 40f
-        private const val KEY_HEIGHT_DP = 50f
-        private const val MIN_KEY_HEIGHT_DP = 28f
         private const val HAPTIC_SETTING = "haptic_feedback_enabled"
+
+        /** Row heights from the top row down; a layout shorter than five rows uses the tail. */
+        private val ROW_HEIGHTS_DP = floatArrayOf(
+            NUMBER_ROW_HEIGHT_DP,
+            LETTER_ROW_HEIGHT_DP,
+            LETTER_ROW_HEIGHT_DP,
+            LETTER_ROW_HEIGHT_DP,
+            BOTTOM_ROW_HEIGHT_DP
+        )
+
+        /** Gap after each row, top row first. The digit row sits closer to the letters. */
+        private val ROW_GAPS_DP = floatArrayOf(
+            NUMBER_ROW_GAP_DP,
+            ROW_GAP_DP,
+            ROW_GAP_DP,
+            ROW_GAP_DP
+        )
+
+        /** Toolbar actions, left to right, shown in the strip when there are no suggestions. */
+        private val TOOLBAR_CODES = intArrayOf(
+            KeyGuardKeyboard.KEYCODE_SETTINGS,
+            KeyGuardKeyboard.KEYCODE_EMOJI,
+            KeyGuardKeyboard.KEYCODE_HIDE
+        )
     }
 
     private inner class RepeatRunnable(private val pointerId: Int) : Runnable {
@@ -144,6 +223,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         setupPaints()
         setupDimensions()
         applyTheme()
+        buildIcons()
         previewEnabled = prefs.getBoolean("key_popup", true)
         systemHapticEnabled = readSystemHaptic()
         registerHapticObserver()
@@ -159,24 +239,35 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     private fun setupPaints() {
         keyPaint.style = Paint.Style.FILL
-        keyTextPaint.textAlign = Paint.Align.CENTER
+        for (paint in arrayOf(letterPaint, digitPaint, specialPaint, spacePaint)) {
+            paint.textAlign = Paint.Align.CENTER
+        }
         keyHintPaint.textAlign = Paint.Align.CENTER
         suggestionPaint.textAlign = Paint.Align.CENTER
         suggestionBgPaint.style = Paint.Style.FILL
 
-        keyTextPaint.textSize = sp(20f)
+        letterPaint.textSize = dp(LETTER_TEXT_DP)
+        digitPaint.textSize = dp(DIGIT_TEXT_DP)
+        specialPaint.textSize = dp(SPECIAL_TEXT_DP)
+        spacePaint.textSize = dp(SPACE_TEXT_DP)
         keyHintPaint.textSize = sp(9f)
-        suggestionPaint.textSize = sp(16f)
+        suggestionPaint.textSize = dp(SUGGESTION_TEXT_DP)
+
+        iconPaint.style = Paint.Style.FILL
+        iconStrokePaint.style = Paint.Style.STROKE
+        iconStrokePaint.strokeCap = Paint.Cap.ROUND
+        iconStrokePaint.strokeJoin = Paint.Join.ROUND
     }
 
     private fun setupDimensions() {
-        baseKeyHeight = dp(KEY_HEIGHT_DP)
-        keyHeight = baseKeyHeight
-        keySpacing = dp(3f)
-        rowSpacing = dp(5f)
-        edgePadding = dp(4f)
-        suggestionBarHeight = dp(SUGGESTION_BAR_HEIGHT_DP)
-        keyCornerRadius = dp(6f)
+        keySpacing = dp(KEY_GAP_DP)
+        edgePadding = dp(EDGE_PADDING_DP)
+        stripHeight = dp(STRIP_HEIGHT_DP)
+        stripCenterY = dp(STRIP_CENTER_DP)
+        bottomPadding = dp(BOTTOM_PADDING_DP)
+        keyCornerRadius = dp(KEY_CORNER_DP)
+        pressInset = dp(1f)
+        iconSize = dp(TOOLBAR_ICON_DP)
     }
 
     private fun applyTheme() {
@@ -192,6 +283,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             keyHintColor = ContextCompat.getColor(context, R.color.key_hint_text_dark)
             specialKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
             activeKeyBgColor = ContextCompat.getColor(context, R.color.accent)
+            enterKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
+            enterIconColor = ContextCompat.getColor(context, R.color.key_text_dark)
         } else {
             keyboardBgColor = ContextCompat.getColor(context, R.color.keyboard_bg_light)
             keyBgColor = ContextCompat.getColor(context, R.color.key_bg_light)
@@ -200,12 +293,18 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             keyHintColor = ContextCompat.getColor(context, R.color.key_hint_text_light)
             specialKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
             activeKeyBgColor = ContextCompat.getColor(context, R.color.accent)
+            enterKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
+            enterIconColor = ContextCompat.getColor(context, R.color.key_text_light)
         }
 
         setBackgroundColor(keyboardBgColor)
-        keyTextPaint.color = keyTextColor
+        for (paint in arrayOf(letterPaint, digitPaint, specialPaint, spacePaint)) {
+            paint.color = keyTextColor
+        }
         keyHintPaint.color = keyHintColor
         suggestionPaint.color = keyTextColor
+        iconPaint.color = keyTextColor
+        iconStrokePaint.color = keyTextColor
     }
 
     private fun readSystemHaptic(): Int = try {
@@ -273,7 +372,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         keys = keyboard.getKeys().toList()
         val newRowCount = if (keys.isEmpty()) 0 else keys.maxOf { it.row } + 1
 
-        if (newRowCount != previousRowCount || contentWidth <= 0f) {
+        if (newRowCount != previousRowCount || contentWidth <= 0f || rowHeights.size != newRowCount) {
             requestLayout()
         } else {
             rebuildLayout()
@@ -307,13 +406,35 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         preview?.dismiss()
     }
 
+    /** Height of the suggestion and toolbar strip above the keys. */
+    fun getStripHeight(): Float = stripHeight
+
+    /** Gap between two keys in a row, in pixels. */
+    fun getKeyGap(): Float = keySpacing
+
+    /** Top edge of each row in view coordinates, for tests and diagnostics. */
+    fun getRowTops(): List<Float> = rows.map { it.top }
+
+    /** Height of each row in view coordinates. */
+    fun getRowHeights(): List<Float> = rows.map { it.height }
+
+    /** Number of keys currently drawn, for the frame benchmark. */
+    fun getVisibleKeyCount(): Int = rows.sumOf { it.keys.size }
+
     // ---- Layout ---------------------------------------------------------
 
     private fun rowCount(): Int =
         if (keys.isEmpty()) 4 else keys.maxOf { it.row } + 1
 
+    /**
+     * One unit of key width for this view width.
+     *
+     * A row of n keys covering u units spans `u * unit + (u - 1) * gap`, so the
+     * narrowest row decides the unit: every row then covers exactly the same
+     * width, which is what keeps the shift row and the letter rows aligned.
+     */
     private fun computeKeyWidth(available: Float): Float {
-        if (keys.isEmpty() || available <= 0f) return available / 10f
+        if (keys.isEmpty() || available <= 0f) return available / KeyGuardKeyboard.ROW_UNITS
         var widest = Float.MAX_VALUE
         for (row in keys.groupBy { it.row }.values) {
             val units = row.sumOf { it.width.toDouble() }.toFloat()
@@ -322,10 +443,24 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             val candidate = (available - gaps) / units
             if (candidate < widest) widest = candidate
         }
-        return if (widest == Float.MAX_VALUE || widest <= 0f) available / 10f else widest
+        return if (widest == Float.MAX_VALUE || widest <= 0f) {
+            available / KeyGuardKeyboard.ROW_UNITS
+        } else {
+            widest
+        }
     }
 
-    private fun firstRowTop(): Float = edgePadding + suggestionBarHeight + rowSpacing
+    private fun heightDp(row: Int, rows: Int): Float {
+        val offset = ROW_HEIGHTS_DP.size - rows.coerceAtMost(ROW_HEIGHTS_DP.size)
+        val index = (offset + row).coerceIn(0, ROW_HEIGHTS_DP.size - 1)
+        return ROW_HEIGHTS_DP[index]
+    }
+
+    private fun gapDp(row: Int, rows: Int): Float {
+        val offset = ROW_GAPS_DP.size - (rows - 1).coerceAtMost(ROW_GAPS_DP.size)
+        val index = (offset + row).coerceIn(0, ROW_GAPS_DP.size - 1)
+        return ROW_GAPS_DP[index]
+    }
 
     /** Compute row positions and key widths once, so drawing and hit testing just read them. */
     private fun rebuildLayout() {
@@ -334,15 +469,45 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             return
         }
         val grouped = keys.groupBy { it.row }
-        val out = ArrayList<RowLayout>(grouped.size)
-        var top = firstRowTop()
-        for (rowKeys in grouped.values) {
-            val totalWidth = rowKeys.sumOf { it.width.toDouble() }.toFloat() * keyWidth
-            val totalSpacing = (rowKeys.size - 1) * keySpacing
-            val startX = (contentWidth - totalWidth - totalSpacing) / 2f
-            val widths = FloatArray(rowKeys.size) { keyWidth * rowKeys[it].width }
-            out.add(RowLayout(top, rowKeys, startX, widths))
-            top += keyHeight + rowSpacing
+        val count = grouped.size
+        if (rowHeights.size != count) return
+
+
+        val out = ArrayList<RowLayout>(count)
+        var top = stripHeight
+        for ((index, rowKeys) in grouped.values.withIndex()) {
+            val height = rowHeights[index]
+            // A wide key covers the gaps it spans, so a 1.5-unit key is 1.5
+            // units of key plus the half gap it sits over at each side. That is
+            // what makes the ten-unit rows, the nine-key letter row and the
+            // shift row all come out the same width.
+            val widths = FloatArray(rowKeys.size) {
+                keyWidth * rowKeys[it].width + (rowKeys[it].width - 1f) * keySpacing
+            }
+            val totalWidth = widths.sum() + (rowKeys.size - 1) * keySpacing
+            val startX = (contentWidth - totalWidth) / 2f
+
+            val textPaints = arrayOfNulls<Paint>(rowKeys.size)
+            val baselines = FloatArray(rowKeys.size)
+            val icons = arrayOfNulls<Bitmap>(rowKeys.size)
+            for (i in rowKeys.indices) {
+                val key = rowKeys[i]
+                val icon = if (key.code == KeyGuardKeyboard.KEYCODE_ENTER) {
+                    enterIconBitmap
+                } else {
+                    iconBitmaps[key.code]
+                }
+                if (icon != null) {
+                    icons[i] = icon
+                    continue
+                }
+                val paint = textPaintFor(key)
+                textPaints[i] = paint
+                baselines[i] = top + height / 2f - (paint.descent() + paint.ascent()) / 2f
+            }
+
+            out.add(RowLayout(top, height, rowKeys, startX, widths, textPaints, baselines, icons))
+            if (index < rowGaps.size) top += height + rowGaps[index]
         }
         rows = out
     }
@@ -357,19 +522,28 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
         contentWidth = width.toFloat()
         keyWidth = computeKeyWidth(contentWidth - edgePadding * 2)
-        val rowCount = rowCount().coerceAtLeast(1)
-        val chrome = suggestionBarHeight + edgePadding * 2 + rowSpacing * rowCount
+        val count = rowCount().coerceAtLeast(1)
 
-        val naturalHeight = baseKeyHeight * rowCount + chrome
-        val height = if (availableHeight > 0 && naturalHeight > availableHeight) {
-            keyHeight = ((availableHeight - chrome) / rowCount).coerceAtLeast(dp(MIN_KEY_HEIGHT_DP))
-            keyHeight * rowCount + chrome
-        } else {
-            keyHeight = baseKeyHeight
-            naturalHeight
+        val heights = FloatArray(count) { dp(heightDp(it, count)) }
+        // One gap between each pair of rows; the space under the last row is
+        // the bottom padding, not another gap.
+        val gaps = FloatArray((count - 1).coerceAtLeast(0)) { dp(gapDp(it, count)) }
+
+        var body = heights.sum() + gaps.sum()
+        val chrome = stripHeight + bottomPadding
+        if (availableHeight > 0 && chrome + body > availableHeight) {
+            // Shrink every row and gap by the same factor so the layout keeps
+            // the reference proportions instead of flattening one row.
+            val scale = ((availableHeight - chrome) / body).coerceIn(0.5f, 1f)
+            for (i in heights.indices) heights[i] *= scale
+            for (i in gaps.indices) gaps[i] *= scale
+            body = heights.sum() + gaps.sum()
         }
 
-        setMeasuredDimension(width, height.toInt())
+        rowHeights = heights
+        rowGaps = gaps
+
+        setMeasuredDimension(width, (chrome + body).toInt())
         rebuildLayout()
     }
 
@@ -383,7 +557,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             return
         }
 
-        drawSuggestionsBar(canvas)
+        drawStrip(canvas)
 
         // One pass to collect what is pressed; drawing then does a set lookup
         // per key instead of scanning every pointer.
@@ -392,62 +566,251 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             press.highlight?.let { highlightedCodes.add(it.code) }
         }
 
-        val textOffset = -(keyTextPaint.descent() + keyTextPaint.ascent()) / 2
         for (row in rows) {
-            drawKeyRow(canvas, row, textOffset)
+            drawKeyRow(canvas, row)
         }
     }
 
-    private fun drawSuggestionsBar(canvas: Canvas) {
+    /** The strip above the keys: suggestions while typing, otherwise the toolbar. */
+    private fun drawStrip(canvas: Canvas) {
         suggestionBgPaint.color = keyboardBgColor
-        canvas.drawRect(0f, edgePadding, contentWidth, edgePadding + suggestionBarHeight, suggestionBgPaint)
+        canvas.drawRect(0f, 0f, contentWidth, stripHeight, suggestionBgPaint)
 
-        if (currentSuggestions.isEmpty()) return
+        if (currentSuggestions.isNotEmpty()) {
+            drawSuggestions(canvas)
+            return
+        }
 
-        val slotWidth = contentWidth / currentSuggestions.size
+        val slot = contentWidth / TOOLBAR_CODES.size
+        for (index in TOOLBAR_CODES.indices) {
+            val code = TOOLBAR_CODES[index]
+            val path = iconBitmaps[code] ?: continue
+            val centerX = index * slot + slot / 2f
+            if (code == pressedToolbarCode) {
+                suggestionBgPaint.color = keyPressedColor
+                canvas.drawCircle(centerX, stripCenterY, iconSize * 0.85f, suggestionBgPaint)
+            }
+            drawIcon(canvas, path, centerX, stripCenterY + (if (code == pressedToolbarCode) pressInset else 0f))
+        }
+    }
+
+    private fun drawSuggestions(canvas: Canvas) {
+        val slot = contentWidth / currentSuggestions.size
+        suggestionPaint.textSize = dp(SUGGESTION_TEXT_DP)
         val textOffset = -(suggestionPaint.descent() + suggestionPaint.ascent()) / 2
-        val textY = edgePadding + suggestionBarHeight / 2 + textOffset
+        val textY = stripCenterY + textOffset
 
         currentSuggestions.forEachIndexed { index, suggestion ->
-            val left = index * slotWidth
+            val left = index * slot
             if (index == selectedSuggestionIndex) {
                 suggestionBgPaint.color = keyPressedColor
-                canvas.drawRect(left, edgePadding, left + slotWidth, edgePadding + suggestionBarHeight, suggestionBgPaint)
+                canvas.drawRect(left, 0f, left + slot, stripHeight, suggestionBgPaint)
             }
             suggestionPaint.color = keyTextColor
-            canvas.drawText(suggestion, left + slotWidth / 2, textY, suggestionPaint)
+            canvas.drawText(suggestion, left + slot / 2, textY, suggestionPaint)
         }
     }
 
-    private fun drawKeyRow(canvas: Canvas, row: RowLayout, textOffset: Float) {
+    private fun drawKeyRow(canvas: Canvas, row: RowLayout) {
         var currentX = row.startX
-        val centerY = row.top + keyHeight / 2 + textOffset
-        val hintY = row.top + keyHeight * 0.82f
 
         for (i in row.keys.indices) {
             val key = row.keys[i]
             val actualWidth = row.widths[i]
+            val pressed = key.code in highlightedCodes
 
             val bgColor = when {
-                key.code in highlightedCodes -> keyPressedColor
+                pressed -> keyPressedColor
+                key.code == KeyGuardKeyboard.KEYCODE_ENTER -> enterKeyBgColor
                 key.isActive -> activeKeyBgColor
                 key.isModifier -> specialKeyBgColor
                 else -> keyBgColor
             }
 
-            keyRect.set(currentX, row.top, currentX + actualWidth, row.top + keyHeight)
-            keyPaint.color = bgColor
-            canvas.drawRoundRect(keyRect, keyCornerRadius, keyCornerRadius, keyPaint)
+            keyRect.set(currentX, row.top, currentX + actualWidth, row.top + row.height)
+            if (pressed) {
+                // Key travel: the pressed key sinks by a hair and pulls in from
+                // its edges, so a press reads instantly even before the popup
+                // has finished appearing.
+                keyRect.inset(pressInset, pressInset)
+                keyRect.offset(0f, pressInset)
+            }
 
-            keyTextPaint.color = keyTextColor
-            canvas.drawText(key.label, keyRect.centerX(), centerY, keyTextPaint)
+            // The Enter key is a pill, as on the reference keyboard; every
+            // other key is the same rounded rectangle.
+            val radius = if (key.code == KeyGuardKeyboard.KEYCODE_ENTER) {
+                keyRect.height() / 2f
+            } else {
+                keyCornerRadius
+            }
+            keyPaint.color = bgColor
+            canvas.drawRoundRect(keyRect, radius, radius, keyPaint)
+
+            val icon = row.icons[i]
+            if (icon != null) {
+                // The pressed key sinks, so its icon goes with it.
+                val sink = if (pressed) pressInset else 0f
+                drawIcon(canvas, icon, keyRect.centerX(), keyRect.centerY() + sink)
+            } else {
+                row.textPaints[i]?.let { paint ->
+                    paint.color = keyTextColor
+                    canvas.drawText(key.label, keyRect.centerX(), row.baselines[i], paint)
+                }
+            }
 
             if (key.hintLabel.isNotEmpty()) {
-                canvas.drawText(key.hintLabel, keyRect.centerX(), hintY, keyHintPaint)
+                canvas.drawText(key.hintLabel, keyRect.centerX(), keyRect.top + row.height * 0.82f, keyHintPaint)
             }
 
             currentX += actualWidth + keySpacing
         }
+    }
+
+    /**
+     * The reference keyboard sizes the letter glyphs larger than the small
+     * special-key labels, so each size gets its own paint.
+     */
+    private fun textPaintFor(key: KeyGuardKeyboard.Key): Paint = when {
+        key.code == KeyGuardKeyboard.KEYCODE_SPACE -> spacePaint
+        key.code == KeyGuardKeyboard.KEYCODE_MODE_CHANGE -> specialPaint
+        key.row == 0 && key.code in '0'.code..'9'.code -> digitPaint
+        else -> letterPaint
+    }
+
+    private fun drawIcon(canvas: Canvas, icon: Bitmap, centerX: Float, centerY: Float) {
+        canvas.drawBitmap(icon, centerX - iconSize / 2f, centerY - iconSize / 2f, null)
+    }
+
+    // ---- Icons ----------------------------------------------------------
+
+    /**
+     * Build every icon once, in a 24x24 box scaled to the icon size.
+     *
+     * The reference keyboard draws vector glyphs rather than font characters:
+     * a filled arrow for shift, an outlined backspace, a solid return arrow,
+     * a smiley for emoji, a cog for settings and a chevron for hide.
+     */
+    private fun buildIcons() {
+        val scale = iconSize / 24f
+        val matrix = Matrix().apply { setScale(scale, scale) }
+        iconStrokePaint.strokeWidth = 2f * scale
+
+        iconBitmaps[KeyGuardKeyboard.KEYCODE_SHIFT] =
+            renderIcon(shiftPath(), matrix, false, keyTextColor)
+        iconBitmaps[KeyGuardKeyboard.KEYCODE_DELETE] =
+            renderIcon(deletePath(), matrix, true, keyTextColor)
+        iconBitmaps[KeyGuardKeyboard.KEYCODE_EMOJI] =
+            renderIcon(emojiPath(), matrix, true, keyTextColor)
+        iconBitmaps[KeyGuardKeyboard.KEYCODE_SETTINGS] =
+            renderIcon(gearPath(), matrix, false, keyTextColor)
+        iconBitmaps[KeyGuardKeyboard.KEYCODE_HIDE] =
+            renderIcon(hidePath(), matrix, true, keyTextColor)
+        // The Enter key paints its arrow in the label colour on the accent fill.
+        enterIconBitmap = renderIcon(enterPath(), matrix, false, enterIconColor)
+    }
+
+    /** Draw one icon into its own small bitmap, at icon size. */
+    private fun renderIcon(source: Path, matrix: Matrix, stroke: Boolean, color: Int): Bitmap {
+        val size = iconSize.toInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val path = scaled(source, matrix)
+        if (stroke) {
+            iconStrokePaint.color = color
+            canvas.drawPath(path, iconStrokePaint)
+        } else {
+            iconPaint.color = color
+            canvas.drawPath(path, iconPaint)
+        }
+        return bitmap
+    }
+
+    private fun scaled(source: Path, matrix: Matrix): Path = Path(source).apply { transform(matrix) }
+
+    private fun shiftPath(): Path = Path().apply {
+        moveTo(12f, 3.6f)
+        lineTo(21f, 12.6f)
+        lineTo(16.4f, 12.6f)
+        lineTo(16.4f, 20f)
+        lineTo(7.6f, 20f)
+        lineTo(7.6f, 12.6f)
+        lineTo(3f, 12.6f)
+        close()
+    }
+
+    private fun deletePath(): Path = Path().apply {
+        moveTo(8.6f, 5f)
+        lineTo(19.4f, 5f)
+        quadTo(21.2f, 5f, 21.2f, 6.8f)
+        lineTo(21.2f, 17.2f)
+        quadTo(21.2f, 19f, 19.4f, 19f)
+        lineTo(8.6f, 19f)
+        lineTo(2.6f, 12f)
+        close()
+        moveTo(11.2f, 9.4f)
+        lineTo(16f, 14.2f)
+        moveTo(16f, 9.4f)
+        lineTo(11.2f, 14.2f)
+    }
+
+    private fun enterPath(): Path = Path().apply {
+        // Shaft, then the hook up the right edge, then the arrow head.
+        addRect(8.6f, 11.2f, 18.2f, 13.4f, Path.Direction.CW)
+        addRect(16f, 4.6f, 18.2f, 13.4f, Path.Direction.CW)
+        moveTo(10.4f, 4.6f)
+        lineTo(4.2f, 12.3f)
+        lineTo(10.4f, 20f)
+        close()
+    }
+
+    private fun emojiPath(): Path = Path().apply {
+        addCircle(12f, 12f, 9f, Path.Direction.CW)
+        moveTo(8.6f, 9.6f)
+        lineTo(8.8f, 9.6f)
+        moveTo(15.2f, 9.6f)
+        lineTo(15.4f, 9.6f)
+        moveTo(7.8f, 14f)
+        quadTo(12f, 17.6f, 16.2f, 14f)
+    }
+
+    private fun gearPath(): Path = Path().apply {
+        fillType = Path.FillType.EVEN_ODD
+        val teeth = 8
+        val step = 2.0 * Math.PI / teeth
+        // Each tooth is four points: up to the rim, across it, and back down.
+        val rim = 11.6f
+        val valley = 9.4f
+        var first = true
+        for (i in 0 until teeth) {
+            val angle = i * step
+            for ((radius, offset) in listOf(
+                valley to -0.30,
+                rim to -0.15,
+                rim to 0.15,
+                valley to 0.30
+            )) {
+                val point = polar(radius, angle + offset * step)
+                if (first) {
+                    moveTo(point[0], point[1])
+                    first = false
+                } else {
+                    lineTo(point[0], point[1])
+                }
+            }
+        }
+        close()
+        addCircle(12f, 12f, 4.2f, Path.Direction.CW)
+    }
+
+    private fun polar(radius: Float, angle: Double): FloatArray = floatArrayOf(
+        (12f + radius * Math.cos(angle)).toFloat(),
+        (12f + radius * Math.sin(angle)).toFloat()
+    )
+
+    private fun hidePath(): Path = Path().apply {
+        moveTo(5.4f, 9.4f)
+        lineTo(12f, 16f)
+        lineTo(18.6f, 9.4f)
     }
 
     // ---- Touch ----------------------------------------------------------
@@ -475,16 +838,31 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     private fun onPointerDown(pointerId: Int, x: Float, y: Float) {
-        if (y < edgePadding + suggestionBarHeight && currentSuggestions.isNotEmpty()) {
-            val index = (x / (contentWidth / currentSuggestions.size)).toInt()
-            if (index in currentSuggestions.indices) {
-                selectedSuggestionIndex = index
-                invalidate()
-                handleSuggestionTap(currentSuggestions[index])
-                return
+        if (y < stripHeight) {
+            if (currentSuggestions.isNotEmpty()) {
+                val index = (x / (contentWidth / currentSuggestions.size)).toInt()
+                if (index in currentSuggestions.indices) {
+                    selectedSuggestionIndex = index
+                    invalidate()
+                    handleSuggestionTap(currentSuggestions[index])
+                    return
+                }
+                // A tap that misses every suggestion slot used to be swallowed
+                // here; fall through so it can still resolve to a key.
+            } else {
+                val code = toolbarCodeAt(x)
+                if (code != 0) {
+                    pressedToolbarCode = code
+                    invalidate()
+                    if (shouldVibrate()) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                    handleKeyPress(
+                        KeyGuardKeyboard.Key(code = code, label = "", isModifier = true)
+                    )
+                    return
+                }
             }
-            // A tap that misses every suggestion slot used to be swallowed
-            // here; fall through so it can still resolve to a key.
         }
 
         val key = resolveKeyAt(x, y) ?: return
@@ -505,6 +883,14 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Toolbar action for a tap at [x] in the strip, or 0 when it misses. */
+    private fun toolbarCodeAt(x: Float): Int {
+        if (contentWidth <= 0f) return 0
+        val slot = contentWidth / TOOLBAR_CODES.size
+        val index = (x / slot).toInt().coerceIn(0, TOOLBAR_CODES.size - 1)
+        return TOOLBAR_CODES[index]
+    }
+
     /**
      * Show the shared preview for this press. Only text keys get one, and only
      * while the finger is still on the key.
@@ -513,7 +899,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         if (!previewEnabled) return
         // Space is the one key that gets no preview.
         if (key.code == KeyGuardKeyboard.KEYCODE_SPACE) return
-        if (InputPolicies.textToCommit(key.code, false) == null) return
+        if (key.text.isEmpty() && InputPolicies.textToCommit(key.code, false) == null) return
 
         val bounds = keyBounds(key) ?: return
         val popup = preview ?: KeyPreviewPopup(context).also { preview = it }
@@ -566,6 +952,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             press.previewShown = false
         }
         presses.clear()
+        pressedToolbarCode = 0
         preview?.dismiss()
         invalidate()
     }
@@ -583,38 +970,38 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         findKeyAt(x, y)?.let { return it }
         if (rows.isEmpty()) return null
 
-        val firstTop = rows.first().top
-        val lastBottom = rows.last().top + keyHeight
-        if (y < firstTop - rowSpacing || y > lastBottom + rowSpacing) return null
-
-        var best: KeyGuardKeyboard.Key? = null
-        var bestDistance = Float.MAX_VALUE
-        val limit = keyWidth * 0.75f
-        val limitSquared = limit * limit
-
+        // Horizontal gaps inside a row belong to the nearer key. Vertical gaps
+        // between rows stay dead: the rows sit closer together than a key is
+        // wide, so a radius-based fallback used to resolve a tap between "a"
+        // and "s" to "w" on the row above.
+        val slack = dp(3f)
         for (row in rows) {
+            if (y < row.top - slack || y > row.top + row.height + slack) continue
+
+            var best: KeyGuardKeyboard.Key? = null
+            var bestDistance = Float.MAX_VALUE
             var currentX = row.startX
-            val centreY = row.top + keyHeight / 2f
             for (i in row.keys.indices) {
                 val width = row.widths[i]
-                val dx = x - (currentX + width / 2f)
-                val dy = y - centreY
-                val distance = dx * dx + dy * dy
-                if (distance < bestDistance) {
-                    bestDistance = distance
-                    best = row.keys[i]
+                val centreX = currentX + width / 2f
+                if (x >= currentX - keySpacing && x <= currentX + width + keySpacing) {
+                    val distance = kotlin.math.abs(x - centreX)
+                    if (distance < bestDistance) {
+                        bestDistance = distance
+                        best = row.keys[i]
+                    }
                 }
                 currentX += width + keySpacing
             }
+            return best
         }
-
-        return if (best != null && bestDistance <= limitSquared) best else null
+        return null
     }
 
     /** Key under (x, y), reading the precomputed row geometry. */
     fun findKeyAt(x: Float, y: Float): KeyGuardKeyboard.Key? {
         for (row in rows) {
-            if (y < row.top || y > row.top + keyHeight) continue
+            if (y < row.top || y > row.top + row.height) continue
             var currentX = row.startX
             for (i in row.keys.indices) {
                 val width = row.widths[i]
@@ -633,7 +1020,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             for (i in row.keys.indices) {
                 val width = row.widths[i]
                 if (row.keys[i].code == key.code && row.keys[i].row == key.row) {
-                    return RectF(currentX, row.top, currentX + width, row.top + keyHeight)
+                    return RectF(currentX, row.top, currentX + width, row.top + row.height)
                 }
                 currentX += width + keySpacing
             }
@@ -653,8 +1040,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             KeyGuardKeyboard.KEYCODE_DELETE -> service.handleBackspace()
             KeyGuardKeyboard.KEYCODE_ENTER -> service.handleEnter()
             KeyGuardKeyboard.KEYCODE_MODE_CHANGE -> service.onKey(KeyGuardKeyboard.KEYCODE_MODE_CHANGE)
+            KeyGuardKeyboard.KEYCODE_EMOJI -> service.onKey(KeyGuardKeyboard.KEYCODE_EMOJI)
+            KeyGuardKeyboard.KEYCODE_SETTINGS -> service.onKey(KeyGuardKeyboard.KEYCODE_SETTINGS)
+            KeyGuardKeyboard.KEYCODE_HIDE -> service.onKey(KeyGuardKeyboard.KEYCODE_HIDE)
             KeyGuardKeyboard.KEYCODE_SPACE -> service.handleSpace()
-            else -> service.onKey(key.code)
+            else -> if (key.text.isNotEmpty()) service.onText(key.text) else service.onKey(key.code)
         }
     }
 
