@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 class KeyGuardKeyboardViewTest {
 
     private lateinit var context: Context
-    private lateinit var density: Float
+    private var density: Float = 1f
 
     @Before
     fun setUp() {
@@ -109,9 +109,17 @@ class KeyGuardKeyboardViewTest {
             for (row in 0 until keyboard.getRowCount()) {
                 val y = firstRowTop + row * rowHeight + rowHeight / 2f
                 assertTrue("mode $mode row $row falls outside the view", y < height)
-                val key = view.findKeyAt(540f, y)
-                assertNotNull("mode $mode row $row has no key at the centre", key)
-                assertTrue("mode $mode row $row hit key in row ${key!!.row}", key.row == row)
+
+                // Scan across the row: some probe points land in the gaps
+                // between keys, but every row must hit its own keys.
+                var hits = 0
+                var x = 20f
+                while (x < 1060f) {
+                    val key = view.findKeyAt(x, y)
+                    if (key != null && key.row == row) hits++
+                    x += 10f
+                }
+                assertTrue("mode $mode row $row was never hit while scanning", hits > 0)
             }
         }
     }

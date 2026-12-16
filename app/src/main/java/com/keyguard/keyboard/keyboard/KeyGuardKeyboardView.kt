@@ -42,6 +42,9 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var edgePadding: Float = 0f
     private var suggestionBarHeight: Float = 0f
 
+    /** Width from the last measure pass; `width` is 0 until the view is laid out. */
+    private var contentWidth: Float = 0f
+
     // Paints
     private val keyPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val keyTextPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -215,7 +218,8 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             MeasureSpec.getSize(heightMeasureSpec)
         }
 
-        keyWidth = computeKeyWidth(width - edgePadding * 2)
+        contentWidth = width.toFloat()
+        keyWidth = computeKeyWidth(contentWidth - edgePadding * 2)
         val rows = rowCount().coerceAtLeast(1)
         // Top padding, suggestion bar, the gap before the first row, the rows
         // themselves with a gap between each, and the bottom padding.
@@ -255,11 +259,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     private fun drawSuggestionsBar(canvas: Canvas) {
         suggestionBgPaint.color = keyboardBgColor
-        canvas.drawRect(0f, edgePadding, width.toFloat(), edgePadding + suggestionBarHeight, suggestionBgPaint)
+        canvas.drawRect(0f, edgePadding, contentWidth, edgePadding + suggestionBarHeight, suggestionBgPaint)
 
         if (currentSuggestions.isEmpty()) return
 
-        val slotWidth = width.toFloat() / currentSuggestions.size
+        val slotWidth = contentWidth / currentSuggestions.size
         currentSuggestions.forEachIndexed { index, suggestion ->
             val left = index * slotWidth
             val right = (index + 1) * slotWidth
@@ -279,7 +283,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private fun drawKeyRow(canvas: Canvas, rowKeys: List<KeyGuardKeyboard.Key>, startY: Float) {
         val totalWidth = rowKeys.sumOf { it.width.toDouble() }.toFloat() * keyWidth
         val totalSpacing = (rowKeys.size - 1) * keySpacing
-        var currentX = (width - totalWidth - totalSpacing) / 2
+        var currentX = (contentWidth - totalWidth - totalSpacing) / 2
 
         for (key in rowKeys) {
             val actualWidth = keyWidth * key.width
@@ -314,7 +318,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (y < edgePadding + suggestionBarHeight && currentSuggestions.isNotEmpty()) {
-                    val index = (x / (width.toFloat() / currentSuggestions.size)).toInt()
+                    val index = (x / (contentWidth / currentSuggestions.size)).toInt()
                     if (index in currentSuggestions.indices) {
                         selectedSuggestionIndex = index
                         invalidate()
@@ -375,7 +379,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             if (y >= currentY && y <= currentY + keyHeight) {
                 val totalWidth = rowKeys.sumOf { it.width.toDouble() }.toFloat() * keyWidth
                 val totalSpacing = (rowKeys.size - 1) * keySpacing
-                var currentX = (width - totalWidth - totalSpacing) / 2
+                var currentX = (contentWidth - totalWidth - totalSpacing) / 2
 
                 for (key in rowKeys) {
                     val actualWidth = keyWidth * key.width

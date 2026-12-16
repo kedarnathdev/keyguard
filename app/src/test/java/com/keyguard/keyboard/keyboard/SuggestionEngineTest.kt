@@ -88,7 +88,7 @@ class SuggestionEngineTest {
     @Test
     fun learnedWordsAreMergedInLater() {
         val dao = FakeDao(listOf(LearnedWord(word = "thistle")))
-        val engine = engine(dao)
+        val engine = engine(dao, deliver = { it() })
         val latch = CountDownLatch(1)
         val last = AtomicReference<List<String>>(emptyList())
 
@@ -105,7 +105,7 @@ class SuggestionEngineTest {
     @Test
     fun slowDatabaseDoesNotBlockTheCaller() {
         val dao = FakeDao(listOf(LearnedWord(word = "theatre")), delayMs = 800)
-        val engine = engine(dao)
+        val engine = engine(dao, deliver = { it() })
         val latch = CountDownLatch(1)
 
         val started = System.nanoTime()
@@ -119,7 +119,7 @@ class SuggestionEngineTest {
     @Test
     fun newerRequestSupersedesAnOlderOne() {
         val dao = FakeDao(listOf(LearnedWord(word = "theatre")), delayMs = 300)
-        val engine = engine(dao)
+        val engine = engine(dao, deliver = { it() })
         val stale = AtomicInteger(0)
         val fresh = CountDownLatch(1)
 

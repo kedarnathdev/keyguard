@@ -81,9 +81,9 @@ class InputPoliciesTest {
     }
 
     @Test
-    fun capsLockFlagDoesNotChangeTheAction() {
-        // IME_FLAG_CAPS_LOCK is 0x40000000; it must not be mistaken for an action.
-        val imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_CAPS_LOCK
+    fun unrelatedHighBitsDoNotChangeTheAction() {
+        // A flag outside IME_MASK_ACTION must not be mistaken for an action.
+        val imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         assertEquals(
             EditorInfo.IME_ACTION_SEARCH,
             InputPolicies.resolveEnterAction(imeOptions, text())

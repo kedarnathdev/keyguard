@@ -34,10 +34,6 @@ class KeyGuardKeyboard(private val context: Context) {
     private var capsLock: Boolean = false
     private var passwordMode: Boolean = false
 
-    init {
-        buildKeys()
-    }
-
     /**
      * Represents a single keyboard key.
      * @param code Key code (ASCII or custom keycode)
@@ -63,6 +59,11 @@ class KeyGuardKeyboard(private val context: Context) {
     )
 
     private var keys: MutableList<Key> = mutableListOf()
+
+    init {
+        // Must run after `keys` is assigned: buildKeys() clears the list.
+        buildKeys()
+    }
 
     fun getKeys(): List<Key> = keys
 
