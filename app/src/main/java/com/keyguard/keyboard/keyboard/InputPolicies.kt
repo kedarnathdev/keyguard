@@ -42,6 +42,25 @@ object InputPolicies {
         }
     }
 
+    /**
+     * The text to commit for a key press, or null when the code produces no text.
+     *
+     * Letter keys carry the uppercase ASCII code (the layout tables are
+     * "QWERTYUIOP" and friends), so an unshifted letter must be lowercased
+     * here. Committing `code.toChar()` directly types capitals for every key
+     * no matter what the shift state is, which is what shipped in 1.1.0.
+     */
+    fun textToCommit(code: Int, shifted: Boolean): String? {
+        if (code < 0 || code > 0xFFFF) return null
+        val char = code.toChar()
+        if (char.isISOControl()) return null
+        return if (char.isLetter()) {
+            if (shifted) char.uppercaseChar().toString() else char.lowercaseChar().toString()
+        } else {
+            char.toString()
+        }
+    }
+
     /** True when the Enter key must insert a line break rather than fire an editor action. */
     fun enterInsertsNewline(imeOptions: Int, inputType: Int): Boolean =
         resolveEnterAction(imeOptions, inputType) == ACTION_NEWLINE

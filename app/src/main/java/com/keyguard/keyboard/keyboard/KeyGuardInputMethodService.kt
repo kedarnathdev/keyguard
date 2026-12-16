@@ -158,17 +158,10 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     private fun commitCharacter(kb: KeyGuardKeyboard, code: Int) {
         val ic = currentInputConnection ?: return
-        if (code < 0 || code > 0xFFFF) return
 
+        // Letters are stored as uppercase codes, so the case is decided here.
+        val text = InputPolicies.textToCommit(code, kb.isShifted()) ?: return
         val char = code.toChar()
-        if (char.isISOControl()) return
-
-        // Only letters follow shift; symbols and digits must be committed as-is.
-        val text = if (char.isLetter() && kb.isShifted()) {
-            char.uppercaseChar().toString()
-        } else {
-            char.toString()
-        }
 
         ic.commitText(text, 1)
 

@@ -90,6 +90,39 @@ class InputPoliciesTest {
         )
     }
 
+    // ---- What actually reaches the editor -------------------------------
+
+    @Test
+    fun unshiftedLetterCommitsLowercase() {
+        // Letter keys carry uppercase codes; the commit path must lowercase them.
+        assertEquals("q", InputPolicies.textToCommit('Q'.code, shifted = false))
+        assertEquals("a", InputPolicies.textToCommit('A'.code, shifted = false))
+        assertEquals("m", InputPolicies.textToCommit('M'.code, shifted = false))
+    }
+
+    @Test
+    fun shiftedLetterCommitsUppercase() {
+        assertEquals("Q", InputPolicies.textToCommit('Q'.code, shifted = true))
+        assertEquals("M", InputPolicies.textToCommit('M'.code, shifted = true))
+    }
+
+    @Test
+    fun symbolsAndDigitsAreNeverCaseChanged() {
+        for (code in listOf('@'.code, '#'.code, '1'.code, '0'.code, '!'.code, '*'.code, '\''.code)) {
+            assertEquals(code.toChar().toString(), InputPolicies.textToCommit(code, shifted = false))
+            assertEquals(code.toChar().toString(), InputPolicies.textToCommit(code, shifted = true))
+        }
+    }
+
+    @Test
+    fun nonTextCodesCommitNothing() {
+        assertEquals(null, InputPolicies.textToCommit(KeyGuardKeyboard.KEYCODE_SHIFT, true))
+        assertEquals(null, InputPolicies.textToCommit(KeyGuardKeyboard.KEYCODE_ENTER, true))
+        assertEquals(null, InputPolicies.textToCommit(KeyGuardKeyboard.KEYCODE_DELETE, true))
+        assertEquals(null, InputPolicies.textToCommit(0, false))
+        assertEquals(null, InputPolicies.textToCommit(0x1FFFF, false))
+    }
+
     // ---- Password / privacy --------------------------------------------
 
     @Test
