@@ -120,6 +120,14 @@ class KeyPreviewPopup(private val context: Context) {
         applyTheme()
     }
 
+    /** Paint the preview in the keyboard's current theme. */
+    fun setTheme(theme: KeyboardTheme) {
+        content.fillColor = theme.popupBackground
+        content.strokeColor = theme.popupBorder
+        content.textColor = theme.popupText
+        content.invalidate()
+    }
+
     private fun dp(value: Float): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, value, context.resources.displayMetrics
     ).toInt()
@@ -137,6 +145,9 @@ class KeyPreviewPopup(private val context: Context) {
 
     /** The fixed side length of the preview, in pixels. */
     fun getPreviewSize(): Int = previewSize
+
+    /** The fill colour currently painted, for tests. */
+    fun getBackgroundColor(): Int = content.fillColor
 
     /** True while the preview is on screen. */
     fun isShowing(): Boolean = window.isShowing

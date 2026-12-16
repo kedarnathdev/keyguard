@@ -101,7 +101,7 @@ class KeyPreviewPopupTest {
         val preview = view.getPreview()
         assertNotNull("no preview was created", preview)
         assertTrue(preview!!.isShowing())
-        assertEquals("A", preview.getPreviewText().toString())
+        assertEquals("a", preview.getPreviewText().toString())
 
         up(0, 'A'.code)
         assertFalse("preview must hide when the finger lifts", preview.isShowing())
@@ -119,7 +119,7 @@ class KeyPreviewPopupTest {
 
         assertSame("a new popup window was created for the second key", first, second)
         assertSame(first!!.window, second!!.window)
-        assertEquals("B", second.getPreviewText().toString())
+        assertEquals("b", second.getPreviewText().toString())
     }
 
     @Test
@@ -181,7 +181,7 @@ class KeyPreviewPopupTest {
         val preview = view.getPreview()!!
         assertEquals(preview.getPreviewSize(), preview.window.width)
         assertEquals(preview.getPreviewSize(), preview.window.height)
-        assertEquals("I", preview.getPreviewText().toString())
+        assertEquals("i", preview.getPreviewText().toString())
         up(0, 'I'.code)
     }
 

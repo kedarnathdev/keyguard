@@ -19,6 +19,17 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_system">System Default</string>
+    <string name="settings_keyboard_section">Keyboard</string>
+    <string name="settings_keyboard_theme">Keyboard theme</string>
+    <string name="settings_keyboard_theme_summary">Colours for the keys, toolbar, suggestions and key popup</string>
+    <string name="theme_follow_system">Follow system</string>
+    <string name="theme_gboard_dark">Gboard Dark</string>
+    <string name="theme_gboard_light">Gboard Light</string>
+    <string name="theme_keyguard_purple">KeyGuard Purple</string>
+    <string name="theme_ocean">Ocean</string>
+    <string name="theme_sunset">Sunset</string>
+    <string name="theme_forest">Forest</string>
+    <string name="theme_mono">Mono</string>
     <string name="settings_key_vibration">Key Vibration</string>
     <string name="settings_key_sound">Key Sound</string>
     <string name="settings_key_popup">Key Popup</string>

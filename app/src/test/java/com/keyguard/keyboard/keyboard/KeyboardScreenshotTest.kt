@@ -9,7 +9,6 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -17,15 +16,14 @@ import java.io.File
 
 /**
  * Renders the whole keyboard at the phone's real size with the app's own
- * drawing code, so layout changes can be compared against a screenshot of a
- * reference keyboard pixel for pixel.
+ * drawing code, so layout, theme and key-label changes can be compared against
+ * a screenshot of a reference keyboard pixel for pixel.
  *
  * The canvas is 1264x2780 at 560dpi (density 3.5), the device the reference
  * screenshots came from, and the keyboard is pinned to the bottom edge the way
  * the system lays it out above the navigation bar.
  *
- * Set KEYGUARD_SHOT to change the output path (the name gets -toolbar and
- * -suggestions before the extension).
+ * Set KEYGUARD_SHOT to change the output path; each render gets its own suffix.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -33,13 +31,23 @@ import java.io.File
 class KeyboardScreenshotTest {
 
     private fun render(
-        suggestions: List<String>,
-        out: File,
-        mode: Int = KeyGuardKeyboard.MODE_TEXT
+        suffix: String,
+        suggestions: List<String> = emptyList(),
+        mode: Int = KeyGuardKeyboard.MODE_TEXT,
+        theme: String = KeyboardThemes.GBOARD_DARK,
+        shifted: Boolean = false
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+            .edit().putString(KeyboardThemes.PREF_KEY, theme).commit()
+
         val keyboard = KeyGuardKeyboard(context)
         keyboard.setMode(mode)
+        if (shifted) {
+            keyboard.toggleShift()
+            keyboard.toggleShift()
+        }
+
         val view = KeyGuardKeyboardView(context)
         view.setKeyboard(keyboard)
         view.measure(
@@ -59,9 +67,10 @@ class KeyboardScreenshotTest {
         view.draw(canvas)
         canvas.restore()
 
+        val out = outputPath(suffix)
         out.parentFile?.mkdirs()
         out.outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        assertTrue("screenshot was not written", out.length() > 0)
+        assertTrue("screenshot $suffix was not written", out.length() > 0)
     }
 
     private fun outputPath(suffix: String): File {
@@ -73,22 +82,35 @@ class KeyboardScreenshotTest {
 
     @Test
     fun renderToolbarStrip() {
-        render(emptyList(), outputPath("toolbar"))
+        render("toolbar")
     }
 
     @Test
     fun renderSuggestions() {
-        render(listOf("the", "then", "there"), outputPath("suggestions"))
+        render("suggestions", suggestions = listOf("the", "then", "there"))
     }
 
     @Test
     fun renderSymbols() {
-        render(emptyList(), outputPath("symbols"), KeyGuardKeyboard.MODE_SYMBOLS)
+        render("symbols", mode = KeyGuardKeyboard.MODE_SYMBOLS)
     }
 
     @Test
     fun renderEmoji() {
-        render(emptyList(), outputPath("emoji"), KeyGuardKeyboard.MODE_EMOJI)
+        render("emoji", mode = KeyGuardKeyboard.MODE_EMOJI)
+    }
+
+    /** Caps lock: uppercase labels and the locked shift glyph. */
+    @Test
+    fun renderCapsLock() {
+        render("caps", shifted = true)
+    }
+
+    @Test
+    fun renderThemes() {
+        for (theme in KeyboardThemes.all) {
+            render("theme-${theme.id}", theme = theme.id)
+        }
     }
 
     private companion object {

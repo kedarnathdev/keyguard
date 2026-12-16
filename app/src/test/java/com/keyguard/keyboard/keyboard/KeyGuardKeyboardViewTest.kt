@@ -446,6 +446,60 @@ class KeyGuardKeyboardViewTest {
         assertEquals(0, view.getActivePressCount())
     }
 
+    // ---- Themes ---------------------------------------------------------
+
+    @Test
+    fun theChosenThemeIsPainted() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString(KeyboardThemes.PREF_KEY, KeyboardThemes.OCEAN).commit()
+
+        val view = buildView()
+        measure(view)
+        assertEquals(KeyboardThemes.OCEAN, view.getTheme().id)
+    }
+
+    @Test
+    fun changingTheThemeInSettingsRepaintsTheOpenKeyboard() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString(KeyboardThemes.PREF_KEY, KeyboardThemes.GBOARD_DARK).commit()
+
+        val view = buildView()
+        measure(view)
+        assertEquals(KeyboardThemes.GBOARD_DARK, view.getTheme().id)
+
+        // What the settings screen does: write the preference.
+        prefs.edit().putString(KeyboardThemes.PREF_KEY, KeyboardThemes.SUNSET).commit()
+
+        assertEquals("the open keyboard must re-theme", KeyboardThemes.SUNSET, view.getTheme().id)
+    }
+
+    @Test
+    fun theKeyPreviewUsesTheTheme() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString(KeyboardThemes.PREF_KEY, KeyboardThemes.FOREST).commit()
+
+        val service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
+        ReflectionHelpers.setField(service, "mInputConnection", Sink())
+        val keyboard = KeyGuardKeyboard(service)
+        val view = KeyGuardKeyboardView(service)
+        view.setKeyboard(keyboard)
+        measure(view)
+
+        val key = keyboard.getKeys().first { it.code == 'G'.code }
+        val bounds = view.keyBounds(key)!!
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0)
+        view.onTouchEvent(down)
+        down.recycle()
+
+        assertEquals(
+            KeyboardThemes.forest.popupBackground,
+            view.getPreview()!!.getBackgroundColor()
+        )
+    }
+
     @Test
     fun theStripIsTallerThanATextRowButNotByMuch() {
         val view = buildView()

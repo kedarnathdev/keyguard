@@ -123,6 +123,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var activeKeyBgColor: Int = 0
     private var enterKeyBgColor: Int = 0
     private var enterIconColor: Int = 0
+    private var activeKeyTextColor: Int = 0
 
     private val presses = LinkedHashMap<Int, Press>()
     private val highlightedCodes = HashSet<Int>(4)
@@ -143,8 +144,31 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private val iconBitmaps = HashMap<Int, Bitmap>(8)
     private var enterIconBitmap: Bitmap? = null
 
+    /** Shift with the bar under it, drawn while caps lock is on. */
+    private var capsIconBitmap: Bitmap? = null
+
+    /** The same two glyphs drawn in the active-key colour. */
+    private var shiftActiveIconBitmap: Bitmap? = null
+    private var capsActiveIconBitmap: Bitmap? = null
+
+    /** The colour scheme in force, from settings. */
+    private var theme: KeyboardTheme = KeyboardThemes.gboardDark
+
     private val prefs: SharedPreferences =
         context.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+
+    /**
+     * Re-theme in place when the choice changes in settings, without waiting
+     * for the next time the keyboard is created.
+     */
+    private val themeChangeListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KeyboardThemes.PREF_KEY) {
+                applyTheme()
+                buildIcons()
+                invalidate()
+            }
+        }
 
     /**
      * Settings.System.getInt crosses a Binder to the settings provider, so it is
@@ -227,6 +251,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         previewEnabled = prefs.getBoolean("key_popup", true)
         systemHapticEnabled = readSystemHaptic()
         registerHapticObserver()
+        prefs.registerOnSharedPreferenceChangeListener(themeChangeListener)
     }
 
     private fun dp(value: Float): Float = TypedValue.applyDimension(
@@ -271,31 +296,21 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     private fun applyTheme() {
-        val isDark =
-            resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val night = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        theme = KeyboardThemes.resolve(prefs, night)
 
-        if (isDark) {
-            keyboardBgColor = ContextCompat.getColor(context, R.color.keyboard_bg_dark)
-            keyBgColor = ContextCompat.getColor(context, R.color.key_bg_dark)
-            keyPressedColor = ContextCompat.getColor(context, R.color.key_pressed_dark)
-            keyTextColor = ContextCompat.getColor(context, R.color.key_text_dark)
-            keyHintColor = ContextCompat.getColor(context, R.color.key_hint_text_dark)
-            specialKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
-            activeKeyBgColor = ContextCompat.getColor(context, R.color.accent)
-            enterKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
-            enterIconColor = ContextCompat.getColor(context, R.color.key_text_dark)
-        } else {
-            keyboardBgColor = ContextCompat.getColor(context, R.color.keyboard_bg_light)
-            keyBgColor = ContextCompat.getColor(context, R.color.key_bg_light)
-            keyPressedColor = ContextCompat.getColor(context, R.color.key_pressed_light)
-            keyTextColor = ContextCompat.getColor(context, R.color.key_text_light)
-            keyHintColor = ContextCompat.getColor(context, R.color.key_hint_text_light)
-            specialKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
-            activeKeyBgColor = ContextCompat.getColor(context, R.color.accent)
-            enterKeyBgColor = ContextCompat.getColor(context, R.color.key_action_bg)
-            enterIconColor = ContextCompat.getColor(context, R.color.key_text_light)
-        }
+        keyboardBgColor = theme.keyboardBackground
+        keyBgColor = theme.keyBackground
+        keyPressedColor = theme.keyPressed
+        keyTextColor = theme.keyText
+        keyHintColor = theme.keyHintText
+        specialKeyBgColor = theme.actionKeyBackground
+        activeKeyBgColor = theme.activeKeyBackground
+        enterKeyBgColor = theme.enterBackground
+        enterIconColor = theme.enterIcon
+        activeKeyTextColor = theme.activeKeyText
 
         setBackgroundColor(keyboardBgColor)
         for (paint in arrayOf(letterPaint, digitPaint, specialPaint, spacePaint)) {
@@ -305,7 +320,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         suggestionPaint.color = keyTextColor
         iconPaint.color = keyTextColor
         iconStrokePaint.color = keyTextColor
+        preview?.setTheme(theme)
     }
+
+    /** The theme currently painted, for tests and for the settings preview. */
+    fun getTheme(): KeyboardTheme = theme
 
     private fun readSystemHaptic(): Int = try {
         Settings.System.getInt(context.contentResolver, HAPTIC_SETTING, 1)
@@ -328,10 +347,14 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         registerHapticObserver()
+        prefs.registerOnSharedPreferenceChangeListener(themeChangeListener)
+        applyTheme()
+        buildIcons()
     }
 
     override fun onDetachedFromWindow() {
         preview?.dismiss()
+        prefs.unregisterOnSharedPreferenceChangeListener(themeChangeListener)
         handler.removeCallbacksAndMessages(null)
         if (hapticObserverRegistered) {
             try {
@@ -492,10 +515,10 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             val icons = arrayOfNulls<Bitmap>(rowKeys.size)
             for (i in rowKeys.indices) {
                 val key = rowKeys[i]
-                val icon = if (key.code == KeyGuardKeyboard.KEYCODE_ENTER) {
-                    enterIconBitmap
-                } else {
-                    iconBitmaps[key.code]
+                val icon = when {
+                    key.code == KeyGuardKeyboard.KEYCODE_ENTER -> enterIconBitmap
+                    key.code == KeyGuardKeyboard.KEYCODE_SHIFT && key.isCapsLock -> capsIconBitmap
+                    else -> iconBitmaps[key.code]
                 }
                 if (icon != null) {
                     icons[i] = icon
@@ -650,7 +673,13 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             if (icon != null) {
                 // The pressed key sinks, so its icon goes with it.
                 val sink = if (pressed) pressInset else 0f
-                drawIcon(canvas, icon, keyRect.centerX(), keyRect.centerY() + sink)
+                if (key.isActive) {
+                    // Shift and caps draw on the accent fill, so they need the
+                    // theme's glyph colour for that fill, not the key label colour.
+                    drawIcon(canvas, activeIcon(icon), keyRect.centerX(), keyRect.centerY() + sink)
+                } else {
+                    drawIcon(canvas, icon, keyRect.centerX(), keyRect.centerY() + sink)
+                }
             } else {
                 row.textPaints[i]?.let { paint ->
                     paint.color = keyTextColor
@@ -676,6 +705,14 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         key.row == 0 && key.code in '0'.code..'9'.code -> digitPaint
         else -> letterPaint
     }
+
+    /**
+     * The active-state copy of an icon. Only the shift key is ever active, and
+     * the accent fill needs a glyph that contrasts with it.
+     */
+    private fun activeIcon(icon: Bitmap): Bitmap =
+        if (icon === capsIconBitmap) capsActiveIconBitmap ?: icon
+        else shiftActiveIconBitmap ?: icon
 
     private fun drawIcon(canvas: Canvas, icon: Bitmap, centerX: Float, centerY: Float) {
         canvas.drawBitmap(icon, centerX - iconSize / 2f, centerY - iconSize / 2f, null)
@@ -707,6 +744,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             renderIcon(hidePath(), matrix, true, keyTextColor)
         // The Enter key paints its arrow in the label colour on the accent fill.
         enterIconBitmap = renderIcon(enterPath(), matrix, false, enterIconColor)
+        capsIconBitmap = renderIcon(capsPath(), matrix, false, keyTextColor)
+        shiftActiveIconBitmap =
+            renderIcon(shiftPath(), matrix, false, activeKeyTextColor)
+        capsActiveIconBitmap =
+            renderIcon(capsPath(), matrix, false, activeKeyTextColor)
     }
 
     /** Draw one icon into its own small bitmap, at icon size. */
@@ -736,6 +778,16 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         lineTo(7.6f, 12.6f)
         lineTo(3f, 12.6f)
         close()
+    }
+
+    /** The shift arrow with a bar under it: caps lock, not one-shot shift. */
+    private fun capsPath(): Path = Path().apply {
+        addPath(
+            shiftPath().apply {
+                transform(Matrix().apply { setScale(0.82f, 0.82f, 12f, 12f) })
+            }
+        )
+        addRect(5.4f, 20.6f, 18.6f, 22.8f, Path.Direction.CW)
     }
 
     private fun deletePath(): Path = Path().apply {
@@ -902,7 +954,10 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         if (key.text.isEmpty() && InputPolicies.textToCommit(key.code, false) == null) return
 
         val bounds = keyBounds(key) ?: return
-        val popup = preview ?: KeyPreviewPopup(context).also { preview = it }
+        val popup = preview ?: KeyPreviewPopup(context).also {
+            preview = it
+            it.setTheme(theme)
+        }
         popup.show(this, key.label, bounds.centerX(), bounds.top)
         press.previewShown = true
     }

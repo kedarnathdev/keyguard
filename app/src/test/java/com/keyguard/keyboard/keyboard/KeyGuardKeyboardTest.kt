@@ -147,12 +147,10 @@ class KeyGuardKeyboardTest {
     // ---- Shift / caps lock redraw --------------------------------------
 
     @Test
-    fun letterLabelsAreAlwaysUppercase() {
-        // The reference keyboard labels its letters in uppercase whatever the
-        // shift state is; the state shows on the shift key itself.
-        assertEquals("Q", label('Q'.code))
-        assertEquals("P", label('P'.code))
-        assertEquals("M", label('M'.code))
+    fun letterLabelsFollowShift() {
+        assertEquals("q", label('Q'.code))
+        assertEquals("p", label('P'.code))
+        assertEquals("m", label('M'.code))
 
         keyboard.toggleShift()
 
@@ -169,21 +167,27 @@ class KeyGuardKeyboardTest {
     }
 
     @Test
-    fun capsLockShowsItsOwnGlyph() {
+    fun capsLockShowsItsOwnGlyphAndState() {
         assertEquals("⇧", shiftKey().label)
+        assertFalse(shiftKey().isCapsLock)
+
         keyboard.toggleShift()
+        assertTrue("one-shot shift is active but not locked", shiftKey().isActive)
+        assertFalse(shiftKey().isCapsLock)
+
         keyboard.toggleShift()
         assertTrue(keyboard.isCapsLock())
         assertEquals("⇪", shiftKey().label)
+        assertTrue("caps lock must be distinguishable from one-shot shift", shiftKey().isCapsLock)
     }
 
     @Test
-    fun resetShiftKeepsUppercaseLabels() {
+    fun resetShiftReturnsToLowercaseLabels() {
         keyboard.toggleShift()
         assertEquals("Q", label('Q'.code))
 
         keyboard.resetShift()
-        assertEquals("Q", label('Q'.code))
+        assertEquals("q", label('Q'.code))
         assertFalse(keyboard.isShifted())
     }
 

@@ -87,6 +87,7 @@ class KeyGuardKeyboard(private val context: Context) {
      * @param isModifier Whether key is a modifier key
      * @param row Zero-based row index used by the view for layout and hit testing
      * @param isActive Whether the key's modifier state is currently on (shift, caps lock)
+     * @param isCapsLock Whether shift is locked on, so the view can draw the locked glyph
      * @param text Text this key commits when it is not a single code (emoji)
      */
     data class Key(
@@ -99,6 +100,7 @@ class KeyGuardKeyboard(private val context: Context) {
         val isModifier: Boolean = false,
         val row: Int = 0,
         val isActive: Boolean = false,
+        val isCapsLock: Boolean = false,
         val text: String = ""
     )
 
@@ -200,6 +202,8 @@ class KeyGuardKeyboard(private val context: Context) {
      * digits, three letter rows, and the bottom row.
      */
     private fun buildQwertyKeys() {
+        val upper = isShifted()
+
         // Row 0: 1 2 3 4 5 6 7 8 9 0
         for (digit in DIGITS) {
             keys.add(Key(code = digit.code, label = digit.toString(), row = 0))
@@ -207,18 +211,18 @@ class KeyGuardKeyboard(private val context: Context) {
 
         // Row 1: Q W E R T Y U I O P (10 keys)
         for (char in ROW_1) {
-            keys.add(Key(code = char.code, label = charLabel(char), row = 1))
+            keys.add(Key(code = char.code, label = charLabel(char, upper), row = 1))
         }
 
         // Row 2: A S D F G H J K L (9 keys)
         for (char in ROW_2) {
-            keys.add(Key(code = char.code, label = charLabel(char), row = 2))
+            keys.add(Key(code = char.code, label = charLabel(char, upper), row = 2))
         }
 
         // Row 3: Shift Z X C V B N M Delete
         addShiftKey(row = 3)
         for (char in ROW_3) {
-            keys.add(Key(code = char.code, label = charLabel(char), row = 3))
+            keys.add(Key(code = char.code, label = charLabel(char, upper), row = 3))
         }
         addDeleteKey(row = 3, width = 1.5f)
 
@@ -323,7 +327,8 @@ class KeyGuardKeyboard(private val context: Context) {
                 isSticky = true,
                 isModifier = true,
                 row = row,
-                isActive = isShifted()
+                isActive = isShifted(),
+                isCapsLock = capsLock
             )
         )
     }
@@ -341,10 +346,11 @@ class KeyGuardKeyboard(private val context: Context) {
     }
 
     /**
-     * Labels are always uppercase, as on the reference keyboard. The shift
-     * state decides what a letter commits, not how the key is drawn.
+     * Letter labels follow the shift state the way the reference keyboard's do:
+     * lowercase while shift is off, uppercase while shift or caps lock is on.
      */
-    private fun charLabel(char: Char): String = char.uppercaseChar().toString()
+    private fun charLabel(char: Char, upper: Boolean): String =
+        if (upper) char.uppercaseChar().toString() else char.lowercaseChar().toString()
 
     /**
      * Build numeric-only keyboard.

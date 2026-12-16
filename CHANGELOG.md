@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Keyboard themes: Gboard Dark, Gboard Light, KeyGuard Purple, Ocean, Sunset,
+  Forest and Mono, plus "follow system", chosen from Settings and applied to
+  the keys, toolbar strip, suggestions, key preview and emoji panel
+- The choice re-themes an open keyboard immediately, without restarting it
+
+### Fixed
+- Shift and caps lock now change the letter labels on the keys, not only the
+  text that reaches the editor; caps lock draws its own locked glyph
+- The shift glyph keeps its contrast on the active (accent) key in every theme
+
 ### Changed
 - Keyboard layout now follows Gboard: a digit row on top, uppercase letter
   labels, 4.6dp key gaps and 4.3dp edge padding on a ten-unit grid, 36dp / 38dp
