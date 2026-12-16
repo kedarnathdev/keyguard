@@ -2,132 +2,131 @@ package com.keyguard.keyboard.keyboard
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import com.keyguard.keyboard.data.KeyGuardDatabase
-import com.keyguard.keyboard.data.entity.LearnedWord
-import kotlinx.coroutines.*
+import com.keyguard.keyboard.data.dao.LearnedWordDao
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Suggestion engine for word autocomplete and predictions.
- * Uses learned words database and built-in dictionary.
+ *
+ * Dictionary matches are produced immediately on the caller's thread.
+ * Learned-word lookups run on Dispatchers.IO and are delivered through a
+ * callback, so a slow database can never block typing. Results from an older
+ * request are dropped so suggestions cannot lag behind the caret.
  */
-class SuggestionEngine(private val context: Context) {
-    
-    private val database: KeyGuardDatabase = KeyGuardDatabase.getDatabase(context)
-    private val learnedWordDao = database.learnedWordDao()
-    
-    private val prefs: SharedPreferences = context.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
-    
-    private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    
-    // Built-in common English words for basic suggestions
-    private val commonWords = setOf(
-        "the", "be", "to", "of", "and", "a", "in", "that", "have", "i",
-        "it", "for", "not", "on", "with", "he", "as", "you", "do", "at",
-        "this", "but", "his", "by", "from", "they", "we", "say", "her", "she",
-        "or", "an", "will", "my", "one", "all", "would", "there", "their", "what",
-        "so", "up", "out", "if", "about", "who", "get", "which", "go", "me",
-        "when", "make", "can", "like", "time", "no", "just", "him", "know", "take",
-        "people", "into", "year", "your", "good", "some", "could", "them", "see", "other",
-        "than", "then", "now", "look", "only", "come", "its", "over", "think", "also",
-        "back", "after", "use", "two", "how", "our", "work", "first", "well", "way",
-        "even", "new", "want", "because", "any", "these", "give", "day", "most", "us",
-        "is", "are", "was", "were", "been", "being", "has", "had", "having",
-        "hello", "hi", "thanks", "thank", "you", "please", "sorry", "ok", "okay",
-        "yes", "no", "maybe", "sure", "right", "wrong", "good", "bad", "great", "nice"
-    )
-    
-    /**
-     * Get word suggestions based on current text input.
-     * Returns up to 3 suggestions.
-     */
-    fun getSuggestions(currentWord: String): List<String> {
-        if (currentWord.isBlank() || currentWord.length < 2) {
-            return emptyList()
-        }
-        
-        if (!isSuggestionsEnabled()) {
-            return emptyList()
-        }
-        
-        val suggestions = mutableListOf<String>()
-        val prefix = currentWord.lowercase()
-        
-        // Get learned words first (higher priority)
-        try {
-            // Use runBlocking with a timeout to avoid ANR
-            val learnedWords = runBlocking {
-                try {
-                    withTimeout(100) {
-                        learnedWordDao.getWordsWithPrefix(prefix, 5)
-                    }
-                } catch (e: Exception) {
-                    emptyList()
-                }
-            }
-            suggestions.addAll(learnedWords.map { it.word })
-        } catch (e: Exception) {
-            // Database might not be ready, continue with common words
-        }
-        
-        // Add common words that match
-        val commonMatches = commonWords
-            .filter { it.startsWith(prefix) && it !in suggestions }
-            .take(3)
-        suggestions.addAll(commonMatches)
-        
-        return suggestions.distinct().take(3)
+class SuggestionEngine(
+    private val context: Context,
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+    private val daoProvider: () -> LearnedWordDao = {
+        KeyGuardDatabase.getDatabase(context.applicationContext).learnedWordDao()
+    },
+    /** Delivery to the main thread. Overridden in tests so results are deterministic. */
+    private val deliverOnMain: (((() -> Unit) -> Unit))? = null
+) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private val generation = AtomicInteger(0)
+
+    private fun deliver(block: () -> Unit) {
+        val deliverer = deliverOnMain
+        if (deliverer != null) deliverer(block) else mainHandler.post(block)
     }
-    
+
+    @Volatile
+    private var cachedDao: LearnedWordDao? = null
+
+    private fun dao(): LearnedWordDao =
+        cachedDao ?: daoProvider().also { cachedDao = it }
+
+    /**
+     * Ask for suggestions for [prefix].
+     *
+     * [onResult] is called once immediately with dictionary matches and once
+     * more if the learned-word query adds anything. Both calls carry the same
+     * generation, and a newer request cancels older deliveries.
+     */
+    fun requestSuggestions(prefix: String, onResult: (List<String>) -> Unit) {
+        if (prefix.length < MIN_PREFIX_LENGTH || !isSuggestionsEnabled()) {
+            onResult(emptyList())
+            return
+        }
+
+        val ticket = generation.incrementAndGet()
+        onResult(BuiltInDictionary.suggest(prefix, MAX_SUGGESTIONS))
+
+        scope.launch {
+            val learned = try {
+                dao().getWordsWithPrefix(prefix.lowercase(), limit = LEARNED_LOOKUP_LIMIT)
+                    .map { it.word }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (ticket != generation.get()) return@launch
+
+            val merged = BuiltInDictionary.merge(learned, prefix, MAX_SUGGESTIONS)
+            deliver {
+                if (ticket == generation.get()) onResult(merged)
+            }
+        }
+    }
+
     /**
      * Learn a new word from user input.
      * Adds to learned words database for future suggestions.
      */
     fun learnWord(word: String) {
-        if (!isLearnNewWordsEnabled() || word.isBlank() || word.length < 3) {
+        if (!isLearnNewWordsEnabled() || word.isBlank() || word.length < MIN_LEARN_LENGTH) {
             return
         }
-        
-        // Only learn alphabetic words
         if (!word.all { it.isLetter() }) {
             return
         }
-        
-        coroutineScope.launch {
+
+        scope.launch {
             try {
-                learnedWordDao.insertOrIncrement(word)
+                dao().insertOrIncrement(word.lowercase())
             } catch (e: Exception) {
-                // Silently fail - don't disrupt user typing
+                // Never disrupt typing because of a storage failure.
             }
         }
     }
-    
-    /**
-     * Check if suggestions are enabled in settings.
-     */
-    private fun isSuggestionsEnabled(): Boolean {
-        return prefs.getBoolean("suggestions", true)
-    }
-    
-    /**
-     * Check if learning new words is enabled.
-     */
-    private fun isLearnNewWordsEnabled(): Boolean {
-        return prefs.getBoolean("learn_new_words", true)
-    }
-    
-    /**
-     * Clear all learned words.
-     */
+
+    fun isSuggestionsEnabled(): Boolean = prefs.getBoolean(PREF_SUGGESTIONS, true)
+
+    fun isLearnNewWordsEnabled(): Boolean = prefs.getBoolean(PREF_LEARN_NEW_WORDS, true)
+
     fun clearLearnedWords() {
-        coroutineScope.launch {
-            learnedWordDao.deleteAll()
+        scope.launch {
+            try {
+                dao().deleteAll()
+            } catch (e: Exception) {
+                // ignore
+            }
         }
     }
-    
-    /**
-     * Cleanup coroutine scope when destroyed.
-     */
+
     fun destroy() {
-        coroutineScope.cancel()
+        generation.incrementAndGet()
+        scope.cancel()
+    }
+
+    companion object {
+        const val PREFS_NAME = "keyguard_prefs"
+        const val PREF_SUGGESTIONS = "suggestions"
+        const val PREF_LEARN_NEW_WORDS = "learn_new_words"
+
+        private const val MIN_PREFIX_LENGTH = 2
+        private const val MIN_LEARN_LENGTH = 3
+        private const val MAX_SUGGESTIONS = 3
+        private const val LEARNED_LOOKUP_LIMIT = 5
     }
 }

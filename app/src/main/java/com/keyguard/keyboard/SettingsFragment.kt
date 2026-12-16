@@ -1,44 +1,55 @@
 package com.keyguard.keyboard
 
-import android.content.Context
 import android.os.Bundle
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreferenceCompat
 
 class SettingsFragment : PreferenceFragmentCompat() {
-    
+
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.preferences, rootKey)
-        
-        // Theme preference
-        findPreference<ListPreference>("theme_mode")?.setOnPreferenceChangeListener { _, newValue ->
-            val mode = when (newValue) {
-                "light" -> AppCompatDelegate.MODE_NIGHT_NO
-                "dark" -> AppCompatDelegate.MODE_NIGHT_YES
-                else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+
+        findPreference<ListPreference>(KeyGuardApplication.KEY_THEME_MODE)
+            ?.setOnPreferenceChangeListener { _, newValue ->
+                // Only apply the night mode. The ListPreference itself stores the
+                // String value under "theme_mode"; writing an Int to the same key
+                // is what crashed the app on the next launch.
+                AppCompatDelegate.setDefaultNightMode(
+                    when (newValue) {
+                        KeyGuardApplication.THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+                        KeyGuardApplication.THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+                        else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                    }
+                )
+                true
             }
-            AppCompatDelegate.setDefaultNightMode(mode)
-            
-            // Save preference
-            activity?.getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
-                ?.edit()
-                ?.putInt("theme_mode", mode)
-                ?.apply()
-            
-            true
-        }
-        
-        // About section
+
         findPreference<Preference>("privacy_info")?.setOnPreferenceClickListener {
             showPrivacyInfo()
             true
         }
     }
-    
+
     private fun showPrivacyInfo() {
-        // Show privacy dialog or open privacy policy
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.privacy_title)
+            .setMessage(
+                listOf(
+                    getString(R.string.privacy_message),
+                    "",
+                    getString(R.string.privacy_no_internet),
+                    getString(R.string.privacy_no_telemetry),
+                    getString(R.string.privacy_no_cloud),
+                    getString(R.string.privacy_local_only),
+                    getString(R.string.privacy_open_source),
+                    "",
+                    getString(R.string.privacy_password_note)
+                ).joinToString("\n")
+            )
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 }

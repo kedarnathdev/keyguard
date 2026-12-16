@@ -48,4 +48,16 @@
     <string name="privacy_no_cloud">✓ No cloud storage</string>
     <string name="privacy_local_only">✓ All data stays on device</string>
     <string name="privacy_open_source">✓ Open source code</string>
+
+    <!-- Setup status -->
+    <string name="setup_status_disabled">KeyGuard is not enabled yet. Tap Enable Keyboard, then turn on KeyGuard in the list.</string>
+    <string name="setup_status_not_selected">KeyGuard is enabled but not your current keyboard. Tap Select as Default and choose KeyGuard.</string>
+    <string name="setup_status_ready">KeyGuard is enabled and set as your keyboard.</string>
+    <string name="setup_settings_unavailable">Could not open system keyboard settings on this device. Open Settings &gt; System &gt; Languages &amp; input &gt; Keyboards.</string>
+
+    <!-- Keyboard errors -->
+    <string name="keyboard_start_failed">KeyGuard could not start its keyboard view. Please report this at github.com/kedarnathdev/keyguard/issues</string>
+
+    <!-- Privacy detail -->
+    <string name="privacy_password_note">In password fields, and wherever an app turns off personalized learning, KeyGuard does not learn, suggest or autocorrect.</string>
 </resources>
