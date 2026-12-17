@@ -45,6 +45,17 @@
     <string name="settings_learn_new_words">Learn New Words</string>
     <string name="settings_learn_new_words_summary">Adds the words you type to your own dictionary, on this device only</string>
     <string name="settings_text_input">Text Input</string>
+    <string name="otp_listener_label">KeyGuard one-time codes</string>
+    <string name="settings_otp_detection">Codes from notifications</string>
+    <string name="settings_otp_detection_summary">When a code arrives in a notification, copy it and show it above the keys. Off by default.</string>
+    <string name="settings_otp_access">Notification access</string>
+    <string name="settings_otp_access_granted">Granted. KeyGuard can read notification text to find codes.</string>
+    <string name="settings_otp_access_needed">Needed for codes from notifications. Tap to grant it.</string>
+    <string name="otp_disclosure_title">What notification access lets KeyGuard see</string>
+    <string name="otp_disclosure_body">With notification access, KeyGuard reads the text of notifications that arrive while the phone is on, to find a one-time code. It looks only for a code, keeps only that code, holds it in memory for five minutes, and never stores it or sends it anywhere. Nothing else it reads is saved. Messages that are not codes are ignored, and no notification content is written to the clipboard history.
+
+It is a broad grant: notification access lets a listener read every notification. Turn it off any time in Settings, Apps, Special app access, Notification access. Turning the switch below off stops the keyboard reading notifications at once and drops any code it is holding.</string>
+    <string name="otp_copy_note">The code is also put on the clipboard so you can paste it anywhere. It is kept out of the keyboard\'s clipboard history.</string>
     <string name="settings_privacy">Privacy</string>
     
     <!-- Keyboard -->

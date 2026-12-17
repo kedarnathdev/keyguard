@@ -112,7 +112,9 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private val suggestionBgPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconStrokePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val chipStrokePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val keyRect: RectF = RectF()
+    private val chipRect: RectF = RectF()
 
     private var keyboardBgColor: Int = 0
     private var keyBgColor: Int = 0
@@ -124,10 +126,28 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var enterKeyBgColor: Int = 0
     private var enterIconColor: Int = 0
     private var activeKeyTextColor: Int = 0
+    private var chipOtpBgColor: Int = 0
+    private var chipCopyBgColor: Int = 0
+    private var chipLabelColor: Int = 0
 
     private val presses = LinkedHashMap<Int, Press>()
     private val highlightedCodes = HashSet<Int>(4)
     private var currentSuggestions: List<String> = emptyList()
+
+    /**
+     * The one-time code chip, if a code is being offered. It takes the strip
+     * ahead of everything else: it is what the person is waiting for.
+     */
+    private var otpChipCode: String? = null
+    private var otpChipSource: String? = null
+
+    /** The most recently copied text, shown once until it is dismissed. */
+    private var recentClipChip: String? = null
+
+    var onOtpChipTapped: ((String) -> Unit)? = null
+    var onOtpChipDismissed: (() -> Unit)? = null
+    var onClipChipTapped: ((String) -> Unit)? = null
+    var onClipChipDismissed: (() -> Unit)? = null
     private var selectedSuggestionIndex: Int = -1
     private var pressedToolbarCode: Int = 0
 
@@ -189,6 +209,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         // Reference metrics, in dp, measured from the Gboard screenshot at the
         // same screen size KeyGuard runs at.
         const val STRIP_HEIGHT_DP = 52f
+
+        /** The chip's dismiss box, the same 44dp target the clipboard rows use. */
+        const val CHIP_DISMISS_DP = 44f
+        const val CHIP_TEXT_DP = 18f
+        const val CHIP_LABEL_DP = 11f
         const val NUMBER_ROW_HEIGHT_DP = 36f
         const val LETTER_ROW_HEIGHT_DP = 38f
         const val BOTTOM_ROW_HEIGHT_DP = 41f
@@ -318,6 +343,9 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         enterKeyBgColor = theme.enterBackground
         enterIconColor = theme.enterIcon
         activeKeyTextColor = theme.activeKeyText
+        chipOtpBgColor = theme.activeKeyBackground
+        chipCopyBgColor = theme.keyBackground
+        chipLabelColor = theme.keyHintText
 
         setBackgroundColor(keyboardBgColor)
         for (paint in arrayOf(letterPaint, digitPaint, specialPaint, spacePaint)) {
@@ -327,6 +355,9 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         suggestionPaint.color = keyTextColor
         iconPaint.color = keyTextColor
         iconStrokePaint.color = keyTextColor
+        chipStrokePaint.color = keyHintColor
+        chipStrokePaint.style = Paint.Style.STROKE
+        chipStrokePaint.strokeCap = Paint.Cap.ROUND
         preview?.setTheme(theme)
     }
 
@@ -448,6 +479,26 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     fun getVisibleSuggestions(): List<String> = currentSuggestions
+
+    /** Offer a one-time code in the strip. */
+    fun setOtpChip(code: String?, source: String? = null) {
+        if (otpChipCode == code && otpChipSource == source) return
+        otpChipCode = code
+        otpChipSource = source
+        invalidate()
+    }
+
+    /** Offer the most recently copied text in the strip. */
+    fun setRecentClipChip(text: String?) {
+        val trimmed = text?.trim()?.takeIf { it.isNotEmpty() }
+        if (recentClipChip == trimmed) return
+        recentClipChip = trimmed
+        invalidate()
+    }
+
+    fun getVisibleOtpChip(): String? = otpChipCode
+
+    fun getVisibleClipChip(): String? = recentClipChip
 
     fun getActivePressCount(): Int = presses.size
 
@@ -629,6 +680,19 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         suggestionBgPaint.color = keyboardBgColor
         canvas.drawRect(0f, 0f, contentWidth, stripHeight, suggestionBgPaint)
 
+        // Strip priority, highest first: a one-time code, then the text just
+        // copied, then word predictions, and the toolbar icons only when there
+        // is nothing to offer.
+        val otp = otpChipCode
+        if (otp != null) {
+            drawChip(canvas, otp, otpChipSource ?: "one-time code", isOtp = true)
+            return
+        }
+        val clip = recentClipChip
+        if (clip != null) {
+            drawChip(canvas, clip, "copied", isOtp = false)
+            return
+        }
         if (currentSuggestions.isNotEmpty()) {
             drawSuggestions(canvas)
             return
@@ -646,6 +710,77 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             }
             drawIcon(canvas, path, centerX, stripCenterY + (if (code == pressedToolbarCode) pressInset else 0f))
         }
+    }
+
+    /**
+     * One chip across the strip: the code or the copied text, a small label
+     * saying what it is, and a dismiss cross with a full 44dp touch target.
+     */
+    private fun drawChip(canvas: Canvas, text: String, label: String, isOtp: Boolean) {
+        val inset = dp(4f)
+        val radius = dp(12f)
+        chipRect.set(inset, inset, contentWidth - inset, stripHeight - inset)
+
+        suggestionBgPaint.color = if (isOtp) chipOtpBgColor else chipCopyBgColor
+        canvas.drawRoundRect(chipRect, radius, radius, suggestionBgPaint)
+
+        // The chip is inset from the strip, so its text and cross centre on the
+        // chip itself, and it is drawn from its left edge rather than centred
+        // in a slot the way a suggestion is.
+        val chipCenterY = (chipRect.top + chipRect.bottom) / 2f
+        suggestionPaint.textAlign = Paint.Align.LEFT
+
+        val dismissWidth = dp(CHIP_DISMISS_DP)
+        val textLeft = chipRect.left + dp(14f)
+        val textRight = chipRect.right - dismissWidth
+
+        suggestionPaint.textSize = dp(CHIP_TEXT_DP)
+        suggestionPaint.color = keyTextColor
+        val textOffset = -(suggestionPaint.descent() + suggestionPaint.ascent()) / 2
+        val textY = chipCenterY + textOffset
+
+        val shown = if (isOtp) text else text.replace("\n", " ")
+        val drawnCode = ellipsize(shown, textRight - textLeft, suggestionPaint)
+        canvas.drawText(drawnCode, textLeft, textY, suggestionPaint)
+
+        val labelLeft = textLeft + suggestionPaint.measureText(drawnCode) + dp(10f)
+        if (labelLeft < textRight - dp(24f)) {
+            suggestionPaint.textSize = dp(CHIP_LABEL_DP)
+            // A translucent copy of the text colour reads on both the code
+            // chip's accent fill and the copied-text chip's dark fill.
+            suggestionPaint.color = (keyTextColor and 0x00FFFFFF) or (0xC0 shl 24)
+            val labelOffset = -(suggestionPaint.descent() + suggestionPaint.ascent()) / 2
+            val fitted = ellipsize(label, textRight - labelLeft, suggestionPaint)
+            canvas.drawText(fitted, labelLeft, chipCenterY + labelOffset, suggestionPaint)
+            suggestionPaint.textSize = dp(CHIP_TEXT_DP)
+            suggestionPaint.color = keyTextColor
+        }
+
+        // Dismiss: a drawn cross in a fixed box, so it cannot collapse the way
+        // the clipboard row's glyphs once did.
+        val crossCenterX = chipRect.right - dismissWidth / 2
+        val half = dp(6f)
+        chipStrokePaint.color = chipLabelColor
+        chipStrokePaint.strokeWidth = dp(1.8f)
+        canvas.drawLine(
+            crossCenterX - half, chipCenterY - half,
+            crossCenterX + half, chipCenterY + half, chipStrokePaint
+        )
+        canvas.drawLine(
+            crossCenterX + half, chipCenterY - half,
+            crossCenterX - half, chipCenterY + half, chipStrokePaint
+        )
+
+        // Suggestions are centred in their slots; put the paint back for them.
+        suggestionPaint.textAlign = Paint.Align.CENTER
+    }
+
+    private fun ellipsize(text: String, maxWidth: Float, paint: Paint): String {
+        if (maxWidth <= 0f) return ""
+        if (paint.measureText(text) <= maxWidth) return text
+        var end = text.length
+        while (end > 1 && paint.measureText(text.substring(0, end) + "\u2026") > maxWidth) end--
+        return text.substring(0, end) + "\u2026"
     }
 
     private fun drawSuggestions(canvas: Canvas) {
@@ -934,6 +1069,24 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     private fun onPointerDown(pointerId: Int, x: Float, y: Float) {
         if (y < stripHeight) {
+            val otp = otpChipCode
+            if (otp != null) {
+                if (x >= contentWidth - dp(CHIP_DISMISS_DP) - dp(4f)) {
+                    onOtpChipDismissed?.invoke()
+                } else {
+                    onOtpChipTapped?.invoke(otp)
+                }
+                return
+            }
+            val clip = recentClipChip
+            if (clip != null) {
+                if (x >= contentWidth - dp(CHIP_DISMISS_DP) - dp(4f)) {
+                    onClipChipDismissed?.invoke()
+                } else {
+                    onClipChipTapped?.invoke(clip)
+                }
+                return
+            }
             if (currentSuggestions.isNotEmpty()) {
                 val index = (x / (contentWidth / currentSuggestions.size)).toInt()
                 if (index in currentSuggestions.indices) {

@@ -27,6 +27,21 @@
             </intent-filter>
         </activity>
 
+        <!--
+            Reads incoming notifications to find one-time codes. Needs the
+            user's notification-access grant, not an SMS permission; the
+            feature stays off until it is switched on in Settings.
+        -->
+        <service
+            android:name=".keyboard.KeyGuardNotificationListener"
+            android:exported="false"
+            android:label="@string/otp_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Input Method Service -->
         <service
             android:name=".keyboard.KeyGuardInputMethodService"

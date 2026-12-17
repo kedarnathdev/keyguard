@@ -46,6 +46,19 @@ class KeyGuardInputMethodService : InputMethodService() {
     /** A word the person restored by backspacing after a correction; never correct it twice. */
     private var restoredWord: String? = null
 
+    /** The clip last offered in the strip, kept until it is dismissed or used. */
+    private var pendingClipChip: String? = null
+
+    /** The last code the strip offered, so it is never stored as a copied clip. */
+    private var lastSeenOtp: String? = null
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Called from the notification listener's thread when a code arrives. */
+    private val otpListener: () -> Unit = {
+        mainHandler.post { refreshStripChips() }
+    }
+
     /** Set from the editor on every start; blocks learning, suggestions and autocorrect. */
     private var mustNotLearn = false
     private var mustNotSuggest = false
@@ -70,9 +83,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         } catch (e: Exception) {
             Log.e(TAG, "Autocorrect engine unavailable", e)
         }
+        OtpInbox.addListener(otpListener)
     }
 
     override fun onDestroy() {
+        OtpInbox.removeListener(otpListener)
         stopClipboardWatch()
         keyboardView?.dismissPreview()
         suggestionEngine?.destroy()
@@ -91,6 +106,18 @@ class KeyGuardInputMethodService : InputMethodService() {
             val view = KeyGuardKeyboardView(this)
             view.setKeyboard(kb)
             suggestionEngine?.let { view.setSuggestionEngine(it) }
+            view.onOtpChipTapped = { code -> onOtpChipTapped(code) }
+            view.onOtpChipDismissed = {
+                OtpInbox.clear()
+                keyboardView?.setOtpChip(null)
+                refreshStripChips()
+            }
+            view.onClipChipTapped = { text -> onClipChipTapped(text) }
+            view.onClipChipDismissed = {
+                pendingClipChip = null
+                keyboardView?.setRecentClipChip(null)
+                refreshStripChips()
+            }
             keyboardView = view
 
             val panel = ClipboardPanelView(this, clipboardPanelListener).apply {
@@ -164,6 +191,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         keyboardView?.clearSuggestions()
         hideClipboardPanel()
         startClipboardWatch()
+        refreshStripChips()
     }
 
     override fun onFinishInput() {
@@ -302,7 +330,59 @@ class KeyGuardInputMethodService : InputMethodService() {
             null
         }
         if (text.isNullOrBlank()) return
+        // A one-time code never goes into the history. The keyboard copies it
+        // to the clipboard itself, and storing it would leave the code lying
+        // around long after it stopped working.
+        if (OtpInbox.isHeldCode(text) || (lastSeenOtp != null && text.trim() == lastSeenOtp)) {
+            return
+        }
         history.capture(text)
+        // Offer what was just copied once, in the strip, until it is dismissed.
+        pendingClipChip = text
+        refreshStripChips()
+    }
+
+    /**
+     * Decide what the strip shows above the keys: a one-time code, then the
+     * text just copied, then predictions, then the toolbar icons.
+     */
+    private fun refreshStripChips() {
+        val view = keyboardView ?: return
+        if (mustNotSuggest) {
+            // A password field gets none of this: a code or a copied
+            // credential must not be readable there.
+            view.setOtpChip(null)
+            view.setRecentClipChip(null)
+            return
+        }
+
+        val code = if (isOtpDetectionEnabled()) OtpInbox.peek() else null
+        if (code != null) lastSeenOtp = code.value
+        view.setOtpChip(code?.value, code?.source)
+        view.setRecentClipChip(if (code == null) pendingClipChip else null)
+        if (code == null && pendingClipChip == null) updateSuggestions()
+    }
+
+    private fun isOtpDetectionEnabled(): Boolean =
+        getSharedPreferences(KeyGuardApplication.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KeyGuardNotificationListener.PREF_OTP_DETECTION, false)
+
+    /** Tapping the code chip types it, and the code is then gone. */
+    private fun onOtpChipTapped(code: String) {
+        val ic = currentInputConnection ?: return
+        commitText(ic, code)
+        OtpInbox.clear()
+        keyboardView?.setOtpChip(null)
+        refreshStripChips()
+    }
+
+    /** Tapping the copied-text chip pastes it, the same as a clipboard entry. */
+    private fun onClipChipTapped(text: String) {
+        val ic = currentInputConnection ?: return
+        commitText(ic, text)
+        pendingClipChip = null
+        keyboardView?.setRecentClipChip(null)
+        refreshStripChips()
     }
 
     private fun updateClipboardAvailability() {

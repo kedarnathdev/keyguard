@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 
 class SettingsFragment : PreferenceFragmentCompat() {
 
@@ -38,6 +39,62 @@ class SettingsFragment : PreferenceFragmentCompat() {
             showPrivacyInfo()
             true
         }
+
+        // One-time codes come from notifications, which needs the user's
+        // notification-access grant. Turning the switch on explains what that
+        // grant means before anything is opened.
+        findPreference<SwitchPreferenceCompat>("otp_detection")
+            ?.setOnPreferenceChangeListener { _, newValue ->
+                if (newValue == true && !hasNotificationAccess()) {
+                    showOtpDisclosure()
+                }
+                true
+            }
+
+        findPreference<Preference>("otp_access")?.setOnPreferenceClickListener {
+            showOtpDisclosure()
+            true
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateOtpAccessSummary()
+    }
+
+    private fun updateOtpAccessSummary() {
+        findPreference<Preference>("otp_access")?.summary = if (hasNotificationAccess()) {
+            getString(R.string.settings_otp_access_granted)
+        } else {
+            getString(R.string.settings_otp_access_needed)
+        }
+    }
+
+    private fun hasNotificationAccess(): Boolean {
+        val enabled = android.provider.Settings.Secure.getString(
+            requireContext().contentResolver,
+            "enabled_notification_listeners"
+        )
+        return enabled?.contains(requireContext().packageName) == true
+    }
+
+    private fun showOtpDisclosure() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.otp_disclosure_title)
+            .setMessage(getString(R.string.otp_disclosure_body))
+            .setPositiveButton(R.string.settings_otp_access) { _, _ ->
+                try {
+                    startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                        )
+                    )
+                } catch (e: Exception) {
+                    // Some builds do not expose the screen; the switch stays off.
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun showPrivacyInfo() {

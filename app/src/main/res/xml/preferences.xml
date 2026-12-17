@@ -79,6 +79,19 @@
             android:summary="@string/settings_learn_new_words_summary"
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:key="otp_detection"
+            android:title="@string/settings_otp_detection"
+            android:summary="@string/settings_otp_detection_summary"
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="otp_access"
+            android:title="@string/settings_otp_access"
+            android:summary="@string/settings_otp_access_needed"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
     
     <PreferenceCategory 
