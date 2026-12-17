@@ -217,6 +217,14 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         const val NUMBER_ROW_HEIGHT_DP = 36f
         const val LETTER_ROW_HEIGHT_DP = 38f
         const val BOTTOM_ROW_HEIGHT_DP = 41f
+
+        /**
+         * Row heights for the number and phone pads. Four rows plus three gaps
+         * of [PAD_ROW_GAP_DP] add up to the same body height as the five-row
+         * letter layout, so switching to a dialpad does not shrink the keyboard.
+         */
+        private val PAD_ROW_HEIGHTS_DP = floatArrayOf(50f, 50f, 50f, 51f)
+        private const val PAD_ROW_GAP_DP = 7f
         const val NUMBER_ROW_GAP_DP = 7f
         const val ROW_GAP_DP = 8f
         const val BOTTOM_PADDING_DP = 10f
@@ -516,6 +524,31 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     /** Gap between two keys in a row, in pixels. */
     fun getKeyGap(): Float = keySpacing
 
+    /** One laid-out key and where it sits, for tests and diagnostics. */
+    data class KeyBox(
+        val code: Int,
+        val label: String,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float
+    )
+
+    /** Every key on screen with its bounds. */
+    fun getKeyBoxes(): List<KeyBox> {
+        val out = ArrayList<KeyBox>(keys.size)
+        for (row in rows) {
+            var x = row.startX
+            for (index in row.keys.indices) {
+                val key = row.keys[index]
+                val width = row.widths[index]
+                out.add(KeyBox(key.code, key.label, x, row.top, x + width, row.top + row.height))
+                x += width + keySpacing
+            }
+        }
+        return out
+    }
+
     /** Top edge of each row in view coordinates, for tests and diagnostics. */
     fun getRowTops(): List<Float> = rows.map { it.top }
 
@@ -554,13 +587,27 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         }
     }
 
+    /** True for the number and phone pads, which are four rows and fill the height. */
+    private fun isPadLayout(): Boolean {
+        if (!::keyboard.isInitialized) return false
+        val mode = keyboard.getMode()
+        return mode == KeyGuardKeyboard.MODE_NUMERIC || mode == KeyGuardKeyboard.MODE_PHONE
+    }
+
     private fun heightDp(row: Int, rows: Int): Float {
+        // A four-row pad has one row fewer than the letter layout, so each of
+        // its rows is taller: the pad then covers the same height as the
+        // keyboard it replaces instead of leaving dead space under it.
+        if (isPadLayout() && rows == PAD_ROW_HEIGHTS_DP.size) {
+            return PAD_ROW_HEIGHTS_DP[row.coerceIn(0, PAD_ROW_HEIGHTS_DP.size - 1)]
+        }
         val offset = ROW_HEIGHTS_DP.size - rows.coerceAtMost(ROW_HEIGHTS_DP.size)
         val index = (offset + row).coerceIn(0, ROW_HEIGHTS_DP.size - 1)
         return ROW_HEIGHTS_DP[index]
     }
 
     private fun gapDp(row: Int, rows: Int): Float {
+        if (isPadLayout() && rows == PAD_ROW_HEIGHTS_DP.size) return PAD_ROW_GAP_DP
         val offset = ROW_GAPS_DP.size - (rows - 1).coerceAtMost(ROW_GAPS_DP.size)
         val index = (offset + row).coerceIn(0, ROW_GAPS_DP.size - 1)
         return ROW_GAPS_DP[index]

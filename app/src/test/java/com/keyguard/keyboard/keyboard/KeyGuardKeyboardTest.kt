@@ -203,13 +203,33 @@ class KeyGuardKeyboardTest {
     // ---- Phone keypad ---------------------------------------------------
 
     @Test
-    fun phoneKeypadHasFiveRowsIncludingBackspace() {
+    fun theDialpadIsFourRowsWithTheBackspaceInTheLastOne() {
         keyboard.setMode(KeyGuardKeyboard.MODE_PHONE)
 
-        assertEquals(5, keyboard.getRowCount())
+        // Four rows, not five: the backspace shares the last row with * 0 #,
+        // which is what a dialpad looks like.
+        assertEquals(4, keyboard.getRowCount())
 
         val backspace = keyboard.getKeys().first { it.code == KeyGuardKeyboard.KEYCODE_DELETE }
-        assertEquals(4, backspace.row)
+        assertEquals(3, backspace.row)
+
+        val lastRow = keyboard.getKeys().filter { it.row == 3 }
+        assertEquals(4, lastRow.size)
+        assertEquals(
+            listOf("*", "0", "#"),
+            lastRow.filter { it.code != KeyGuardKeyboard.KEYCODE_DELETE }.map { it.label }
+        )
+    }
+
+    @Test
+    fun thePadKeysFillTheRow() {
+        for (mode in listOf(KeyGuardKeyboard.MODE_PHONE, KeyGuardKeyboard.MODE_NUMERIC)) {
+            keyboard.setMode(mode)
+            for (row in 0 until keyboard.getRowCount()) {
+                val units = keyboard.getKeys().filter { it.row == row }.sumOf { it.width.toDouble() }
+                assertEquals("row $row of mode $mode", 10.0, units, 0.01)
+            }
+        }
     }
 
     @Test
@@ -224,7 +244,7 @@ class KeyGuardKeyboardTest {
         keyboard.setMode(KeyGuardKeyboard.MODE_NUMERIC)
         assertEquals(4, keyboard.getRowCount())
         keyboard.setMode(KeyGuardKeyboard.MODE_PHONE)
-        assertEquals(5, keyboard.getRowCount())
+        assertEquals(4, keyboard.getRowCount())
     }
 
     @Test
