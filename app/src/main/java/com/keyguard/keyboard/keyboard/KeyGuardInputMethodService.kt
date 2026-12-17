@@ -272,7 +272,10 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     /** Reads the clipboard whenever something new is copied while we are up. */
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        captureClipboard()
+        // A change while the keyboard is up is a fresh copy, so it may offer a
+        // chip. Only that path may: opening the keyboard must not resurrect a
+        // chip that was dismissed.
+        captureClipboard(offerChip = true)
     }
 
     private var watchingClipboard = false
@@ -290,9 +293,10 @@ class KeyGuardInputMethodService : InputMethodService() {
                 Log.e(TAG, "Could not watch the clipboard", e)
             }
         }
-        // A clip copied before the keyboard came up is still the one a person
-        // wants, so read the current clipboard as well.
-        captureClipboard()
+        // Read the clipboard as well, but without offering a chip: whatever was
+        // copied before the keyboard came up has already had its one showing,
+        // and a dismissed chip must not come back when the keyboard reopens.
+        captureClipboard(offerChip = false)
     }
 
     private fun stopClipboardWatch() {
@@ -312,7 +316,7 @@ class KeyGuardInputMethodService : InputMethodService() {
      * keyboard must not keep a copy of a credential. Text only - images and
      * content URIs are ignored rather than stored as opaque data.
      */
-    private fun captureClipboard() {
+    private fun captureClipboard(offerChip: Boolean = false) {
         if (mustNotLearn) return
         val history = clipboardHistory ?: return
         if (!history.isEnabled()) return
@@ -338,8 +342,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         }
         history.capture(text)
         // Offer what was just copied once, in the strip, until it is dismissed.
-        pendingClipChip = text
-        refreshStripChips()
+        // A dismissed chip stays dismissed: only a new copy sets one again.
+        if (offerChip && !mustNotSuggest) {
+            pendingClipChip = text
+            refreshStripChips()
+        }
     }
 
     /**

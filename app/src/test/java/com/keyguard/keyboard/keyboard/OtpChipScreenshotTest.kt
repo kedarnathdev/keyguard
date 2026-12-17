@@ -73,4 +73,20 @@ class OtpChipScreenshotTest {
     fun copiedChipSmall() {
         render(722, 1588, 1500, "small-copied") { it.setRecentClipChip("Flat 4B, Sunrise Apartments, Kondapur") }
     }
+
+    @Test
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun shortClipChipSmall() {
+        render(722, 1588, 1500, "small-short") { it.setRecentClipChip("ok") }
+    }
+
+    @Test
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun longClipChipSmall() {
+        render(722, 1588, 1500, "small-long") {
+            it.setRecentClipChip(
+                "Flat 4B, Sunrise Apartments, Kondapur, Hyderabad 500084, near the metro station gate 2"
+            )
+        }
+    }
 }

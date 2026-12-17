@@ -12,7 +12,7 @@ class OtpInboxTest {
 
     @Before
     fun setUp() {
-        OtpInbox.clear()
+        OtpInbox.reset()
     }
 
     @Test

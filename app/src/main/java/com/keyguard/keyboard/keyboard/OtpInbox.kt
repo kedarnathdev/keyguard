@@ -29,12 +29,19 @@ object OtpInbox {
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     /**
+     * Codes that were used or dismissed. Kept so a listener that re-reads the
+     * notifications already in the shade cannot put a dismissed code back.
+     */
+    private val dismissed = HashSet<String>()
+
+    /**
      * Take a code from a notification. Returns false when it was ignored: too
      * old, the same code we already hold, or not shaped like a code at all.
      */
     fun offer(value: String, source: String, now: Long = System.currentTimeMillis()): Boolean {
         val cleaned = value.trim()
         if (cleaned.length !in 4..8) return false
+        if (dismissed.contains(cleaned)) return false
         val existing = current
         if (existing != null && existing.value == cleaned && now - existing.receivedAt < TTL_MILLIS) {
             return false
@@ -54,9 +61,11 @@ object OtpInbox {
         return code
     }
 
-    /** Forget the code, after it was used or dismissed. */
+    /** Forget the code, after it was used or dismissed. It will not come back. */
     fun clear() {
-        if (current == null) return
+        val code = current ?: return
+        dismissed.add(code.value)
+        if (dismissed.size > MAX_DISMISSED) dismissed.clear()
         current = null
         notifyChanged()
     }
@@ -70,6 +79,12 @@ object OtpInbox {
         return current?.value == text.trim()
     }
 
+    /** Drop everything, including the dismissed list. For tests only. */
+    internal fun reset() {
+        current = null
+        dismissed.clear()
+    }
+
     fun addListener(listener: () -> Unit) {
         listeners.addIfAbsent(listener)
     }
@@ -77,6 +92,8 @@ object OtpInbox {
     fun removeListener(listener: () -> Unit) {
         listeners.remove(listener)
     }
+
+    private const val MAX_DISMISSED = 20
 
     private fun notifyChanged() {
         listeners.forEach { it() }
