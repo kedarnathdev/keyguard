@@ -61,11 +61,13 @@ It is a broad grant: notification access lets a listener read every notification
     <string name="settings_diag_listener">Listener</string>
     <string name="settings_diag_listener_connected">Connected</string>
     <string name="settings_diag_listener_disconnected">Not connected. It reconnects when the keyboard starts or a notification arrives.</string>
+    <string name="settings_diag_listener_no_access">Nothing to read until notification access is granted.</string>
     <string name="settings_diag_switch_off">Notification access is not granted, so nothing is being read.</string>
     <string name="settings_diag_last">Last notification seen</string>
     <string name="settings_diag_last_none">Nothing yet. %1$d notifications looked at since install.</string>
     <string name="settings_diag_last_code">%1$s, code found: %2$s</string>
     <string name="settings_diag_last_no_code">%1$s, no code found in it</string>
+    <string name="settings_diag_last_redacted">%1$s, Android hid its text from KeyGuard</string>
     <string name="settings_diag_scan">Scan notifications now</string>
     <string name="settings_diag_scan_summary">Looks at the notifications already in the shade</string>
     <string name="settings_diag_scanning">Scanning…</string>

@@ -64,6 +64,18 @@ class KeyGuardInputMethodService : InputMethodService() {
     private var mustNotSuggest = false
     private var mustNotAutocorrect = false
 
+    /**
+     * True only for a real password field.
+     *
+     * This is deliberately narrower than [mustNotLearn]. That flag is also set
+     * by a URI field, a search box and anything with NO_SUGGESTIONS or
+     * NO_PERSONALIZED_LEARNING, which is most of Chrome. Using it to hide the
+     * clipboard button meant the button vanished in Chrome's address bar and
+     * anywhere else that asked not to be learned from, which has nothing to do
+     * with reading your own clipboard.
+     */
+    private var isPasswordField = false
+
     override fun onCreate() {
         super.onCreate()
         keyboard = KeyGuardKeyboard(this).also { it.setSpaceLabel(spaceBarLabel()) }
@@ -220,7 +232,8 @@ class KeyGuardInputMethodService : InputMethodService() {
         mustNotLearn = InputPolicies.mustNotLearn(inputType, imeOptions)
         mustNotSuggest = InputPolicies.mustNotSuggest(inputType, imeOptions)
         mustNotAutocorrect = InputPolicies.mustNotAutocorrect(inputType, imeOptions)
-        kb.setPasswordMode(InputPolicies.isPassword(inputType))
+        isPasswordField = InputPolicies.isPassword(inputType)
+        kb.setPasswordMode(isPasswordField)
 
         when (inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER -> kb.setMode(KeyGuardKeyboard.MODE_NUMERIC)
@@ -345,7 +358,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         history.capture(text)
         // Offer what was just copied once, in the strip, until it is dismissed.
         // A dismissed chip stays dismissed: only a new copy sets one again.
-        if (offerChip && !mustNotSuggest) {
+        if (offerChip && !isPasswordField) {
             pendingClipChip = text
             refreshStripChips()
         }
@@ -370,7 +383,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
         // A copied clip is different: it can hold a password or a private
         // message, so it stays out of sensitive fields entirely.
-        view.setRecentClipChip(if (code == null && !mustNotSuggest) pendingClipChip else null)
+        view.setRecentClipChip(if (code == null && !isPasswordField) pendingClipChip else null)
         if (code == null && pendingClipChip == null) updateSuggestions()
     }
 
@@ -425,7 +438,10 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
 
     private fun updateClipboardAvailability() {
-        val enabled = !mustNotLearn && clipboardHistory?.isEnabled() == true
+        // The clipboard is the person's own text, so the button belongs in every
+        // field that is not a real password field. A URI bar, a search box or a
+        // no-suggestions field all used to hide it.
+        val enabled = !isPasswordField && clipboardHistory?.isEnabled() == true
         keyboardView?.setClipboardEnabled(enabled)
     }
 
@@ -438,7 +454,7 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
 
     private fun showClipboardPanel() {
-        if (mustNotLearn) return
+        if (isPasswordField) return
         val panel = clipboardPanel ?: return
         val view = keyboardView ?: return
         val history = clipboardHistory ?: return

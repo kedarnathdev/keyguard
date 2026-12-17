@@ -73,11 +73,14 @@ class KeyGuardNotificationListener : NotificationListenerService() {
 
         val label = appLabel(sbn.packageName)
         val text = collectText(notification)
+        // Android can hand a listener a stand-in line instead of the text. Say
+        // so, or a hidden code looks exactly like a code we failed to find.
+        val redacted = redactionLine()?.let { text?.contains(it) == true } ?: false
         val code = text?.let { OtpDetector.extract(it) }
         countSeen()
         // Record what was seen and what was made of it before acting on it, so
         // Settings can show it even when nothing came of it.
-        writeDiagnostics(label, text, code)
+        writeDiagnostics(label, text, code, redacted)
         if (text == null || code == null) return
 
         // Age a code from when the notification was posted, not from when it was
@@ -141,8 +144,45 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.let { parts.add(it.toString()) }
         extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.forEach { parts.add(it.toString()) }
+        // A messaging app can put the text only in its message list. The newest
+        // message is the one a code arrives in; an older one would look as fresh
+        // as this notification.
+        newestMessage(extras)?.let { parts.add(it) }
         if (parts.isEmpty()) return null
         return parts.joinToString(" ").take(MAX_TEXT_CHARS)
+    }
+
+    /** The newest entry of a messaging-style notification's message list. */
+    @Suppress("DEPRECATION") // The typed getParcelableArray is API 33.
+    private fun newestMessage(extras: android.os.Bundle): String? {
+        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
+        var newest: String? = null
+        var newestAt = Long.MIN_VALUE
+        for (item in messages) {
+            val bundle = item as? android.os.Bundle ?: continue
+            val text = bundle.getCharSequence("text")?.toString() ?: continue
+            val at = bundle.getLong("time", 0L)
+            if (newest == null || at >= newestAt) {
+                newest = text
+                newestAt = at
+            }
+        }
+        return newest
+    }
+
+    /**
+     * The line Android puts in place of a notification's text when it will not
+     * let this listener read it. Android 15 hides the text of some
+     * notifications from listeners it does not trust, and the code is then
+     * unreadable by anyone; the Diagnostics row has to say that rather than
+     * leave it looking like a miss.
+     */
+    private fun redactionLine(): String? = try {
+        val system = android.content.res.Resources.getSystem()
+        val id = system.getIdentifier("redacted_notification_message", "string", "android")
+        if (id == 0) null else system.getString(id)
+    } catch (e: Exception) {
+        null
     }
 
     private fun appLabel(packageName: String): String {
@@ -170,7 +210,7 @@ class KeyGuardNotificationListener : NotificationListenerService() {
      * of us guessing. Only the most recent one is kept, cut to a short excerpt,
      * and it is cleared when the feature is switched off.
      */
-    private fun writeDiagnostics(app: String?, text: String?, code: String?) {
+    private fun writeDiagnostics(app: String?, text: String?, code: String?, redacted: Boolean = false) {
         try {
             val editor = prefs().edit()
             editor.putBoolean(KEY_DIAG_CONNECTED, connected)
@@ -179,6 +219,7 @@ class KeyGuardNotificationListener : NotificationListenerService() {
                 editor.putString(KEY_DIAG_APP, app)
                 editor.putString(KEY_DIAG_TEXT, text?.take(MAX_DIAG_TEXT))
                 editor.putString(KEY_DIAG_CODE, code ?: "")
+                editor.putBoolean(KEY_DIAG_REDACTED, redacted)
             }
             editor.apply()
         } catch (e: Exception) {
@@ -216,6 +257,7 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         const val KEY_DIAG_TEXT = "otp_diag_text"
         const val KEY_DIAG_CODE = "otp_diag_code"
         const val KEY_DIAG_SEEN = "otp_diag_seen"
+        const val KEY_DIAG_REDACTED = "otp_diag_redacted"
         const val KEY_DIAG_SCAN_AT = "otp_diag_scan_at"
         const val KEY_DIAG_SCAN_COUNT = "otp_diag_scan_count"
         const val KEY_DIAG_SCAN_CODE = "otp_diag_scan_code"

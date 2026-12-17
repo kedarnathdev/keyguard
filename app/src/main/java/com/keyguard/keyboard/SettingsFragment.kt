@@ -102,7 +102,9 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
         val enabled = KeyGuardNotificationListener.isEnabled(requireContext())
         findPreference<Preference>("diag_listener")?.summary = when {
-            !granted || !enabled -> getString(R.string.settings_diag_access_missing)
+            // This row is a readout, not a button: saying "tap" here would send
+            // him to a row that does nothing.
+            !granted || !enabled -> getString(R.string.settings_diag_listener_no_access)
             KeyGuardNotificationListener.connected -> getString(R.string.settings_diag_listener_connected)
             else -> getString(R.string.settings_diag_listener_disconnected)
         }
@@ -111,9 +113,11 @@ class SettingsFragment : PreferenceFragmentCompat() {
         val app = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
         val at = prefs().getLong(KeyGuardNotificationListener.KEY_DIAG_AT, 0L)
         val code = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
+        val redacted = prefs().getBoolean(KeyGuardNotificationListener.KEY_DIAG_REDACTED, false)
         val last = findPreference<Preference>("diag_last")
         last?.summary = when {
             app == null || at == 0L -> getString(R.string.settings_diag_last_none, seen)
+            redacted -> getString(R.string.settings_diag_last_redacted, app)
             code.isNullOrEmpty() -> getString(R.string.settings_diag_last_no_code, app)
             else -> getString(R.string.settings_diag_last_code, app, code)
         }

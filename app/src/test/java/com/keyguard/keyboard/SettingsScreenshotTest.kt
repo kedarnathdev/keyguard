@@ -15,11 +15,14 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * The Settings screen at both widths, drawn by the app's own code.
+ * The whole Settings screen, drawn by the app's own code, at the two widths
+ * that matter.
  *
- * The codes row changed from a switch of ours to a row that reports the system
- * grant, and Diagnostics gained a scan row. Long summaries are exactly what a
- * narrow screen clips, so this is checked at his width as well as a wide one.
+ * His phone is 722 px wide at density 2, so that is 361dp and the qualifier has
+ * to say xhdpi. An earlier version of this test drew a 722 px canvas with a
+ * 560dpi qualifier, which is 206dp of screen: the header ate the height, rows
+ * overlapped and text was clipped, and the picture was of nothing real. The
+ * density here has to match the canvas or the render lies.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -29,20 +32,19 @@ class SettingsScreenshotTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         val root: View = activity.window.decorView
-        root.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-        )
-        root.layout(0, 0, width, height)
 
-        val list = findRecycler(root)
-        if (list != null && scrollTo > 0) {
-            list.scrollToPosition(scrollTo)
+        fun layout() {
             root.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
             )
             root.layout(0, 0, width, height)
+        }
+        layout()
+
+        if (scrollTo > 0) {
+            findRecycler(root)?.scrollToPosition(scrollTo)
+            layout()
         }
 
         val screen = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -66,21 +68,37 @@ class SettingsScreenshotTest {
         return null
     }
 
+    /** His phone, exactly: 722 px at density 2, the screen he sees when he opens Settings. */
     @Test
-    @Config(qualifiers = "w361dp-h794dp-night-560dpi")
-    fun settingsSmallCodesRow() {
-        render(722, 1588, "small-codes", scrollTo = 12)
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun settingsOnHisPhone() {
+        render(722, 1588, "phone")
+    }
+
+    /** The whole list at his width, so nothing below the fold is missed. */
+    @Test
+    @Config(qualifiers = "w361dp-h1500dp-night-xhdpi")
+    fun settingsWholeListSmall() {
+        render(722, 3000, "small-whole")
+    }
+
+    /** The whole list at 1264 px, the wide case that has caught bugs before. */
+    @Test
+    @Config(qualifiers = "w632dp-h1500dp-night-xhdpi")
+    fun settingsWholeListWide() {
+        render(1264, 3000, "wide-whole")
+    }
+
+    /** His phone scrolled to the codes and diagnostics rows. */
+    @Test
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun settingsCodesRowsOnHisPhone() {
+        render(722, 1588, "phone-codes", scrollTo = 9)
     }
 
     @Test
-    @Config(qualifiers = "w361dp-h794dp-night-560dpi")
-    fun settingsSmallDiagnostics() {
-        render(722, 1588, "small-diagnostics", scrollTo = 18)
-    }
-
-    @Test
-    @Config(qualifiers = "w1264dp-h2780dp-night-560dpi")
-    fun settingsWideCodesRow() {
-        render(1264, 2780, "wide-codes", scrollTo = 12)
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun settingsDiagnosticsOnHisPhone() {
+        render(722, 1588, "phone-diagnostics", scrollTo = 15)
     }
 }
