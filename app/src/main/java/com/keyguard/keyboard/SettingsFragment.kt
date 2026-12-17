@@ -8,6 +8,7 @@ import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
+import com.keyguard.keyboard.keyboard.KeyGuardNotificationListener
 
 class SettingsFragment : PreferenceFragmentCompat() {
 
@@ -55,11 +56,113 @@ class SettingsFragment : PreferenceFragmentCompat() {
             showOtpDisclosure()
             true
         }
+
+        // Diagnostics: what the feature can actually see right now, so a
+        // missing chip can be diagnosed instead of guessed at.
+        findPreference<Preference>("diag_access")?.setOnPreferenceClickListener {
+            openNotificationAccessSettings()
+            true
+        }
+        findPreference<Preference>("diag_last")?.setOnPreferenceClickListener {
+            showLastNotification()
+            true
+        }
+        findPreference<Preference>("diag_clear")?.setOnPreferenceClickListener {
+            clearDiagnostics()
+            true
+        }
+    }
+
+    private fun prefs(): android.content.SharedPreferences =
+        preferenceManager.sharedPreferences
+            ?: requireContext().getSharedPreferences(
+                KeyGuardApplication.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+
+    private fun openNotificationAccessSettings() {
+        try {
+            startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                )
+            )
+        } catch (e: Exception) {
+            // Some builds do not expose the screen.
+        }
+    }
+
+    private fun refreshDiagnostics() {
+        val context = requireContext()
+        val granted = KeyGuardNotificationListener.hasNotificationAccess(context)
+        findPreference<Preference>("diag_access")?.summary = if (granted) {
+            getString(R.string.settings_diag_access_granted)
+        } else {
+            getString(R.string.settings_diag_access_missing)
+        }
+
+        val enabled = prefs().getBoolean(KeyGuardNotificationListener.PREF_OTP_DETECTION, false)
+        findPreference<Preference>("diag_listener")?.summary = when {
+            !enabled -> getString(R.string.settings_diag_switch_off)
+            !granted -> getString(R.string.settings_diag_access_missing)
+            KeyGuardNotificationListener.connected -> getString(R.string.settings_diag_listener_connected)
+            else -> getString(R.string.settings_diag_listener_disconnected)
+        }
+
+        val app = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
+        val at = prefs().getLong(KeyGuardNotificationListener.KEY_DIAG_AT, 0L)
+        val code = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
+        val last = findPreference<Preference>("diag_last")
+        last?.summary = when {
+            app == null || at == 0L -> getString(R.string.settings_diag_last_none)
+            code.isNullOrEmpty() -> getString(R.string.settings_diag_last_no_code, app)
+            else -> getString(R.string.settings_diag_last_code, app, code)
+        }
+    }
+
+    private fun showLastNotification() {
+        val app = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
+        val text = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_TEXT, null)
+        val code = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
+        if (app == null || text == null) {
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.settings_diag_last)
+                .setMessage(R.string.settings_diag_last_none)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        val decision = if (code.isNullOrEmpty()) {
+            getString(R.string.settings_diag_last_no_code, app)
+        } else {
+            getString(R.string.settings_diag_last_code, app, code)
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.settings_diag_last)
+            .setMessage(decision + "\n\n" + text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun clearDiagnostics() {
+        prefs().edit()
+            .remove(KeyGuardNotificationListener.KEY_DIAG_APP)
+            .remove(KeyGuardNotificationListener.KEY_DIAG_AT)
+            .remove(KeyGuardNotificationListener.KEY_DIAG_TEXT)
+            .remove(KeyGuardNotificationListener.KEY_DIAG_CODE)
+            .apply()
+        refreshDiagnostics()
+        android.widget.Toast.makeText(
+            requireContext(),
+            R.string.settings_diag_cleared,
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
     }
 
     override fun onResume() {
         super.onResume()
         updateOtpAccessSummary()
+        refreshDiagnostics()
     }
 
     private fun updateOtpAccessSummary() {

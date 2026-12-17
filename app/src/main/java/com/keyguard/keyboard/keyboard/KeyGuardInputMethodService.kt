@@ -84,6 +84,7 @@ class KeyGuardInputMethodService : InputMethodService() {
             Log.e(TAG, "Autocorrect engine unavailable", e)
         }
         OtpInbox.addListener(otpListener)
+        requestOtpListenerRebind()
     }
 
     override fun onDestroy() {
@@ -355,19 +356,37 @@ class KeyGuardInputMethodService : InputMethodService() {
      */
     private fun refreshStripChips() {
         val view = keyboardView ?: return
-        if (mustNotSuggest) {
-            // A password field gets none of this: a code or a copied
-            // credential must not be readable there.
-            view.setOtpChip(null)
-            view.setRecentClipChip(null)
-            return
-        }
 
+        // The code chip is shown even in a numeric or password field. An OTP
+        // screen is usually exactly that: a six-digit field that Android or the
+        // page marks as number-password, or that asks for no personalized
+        // learning. Suppressing the chip there hid it on the one screen it is
+        // for. Nothing is captured or learned from those fields; the code is
+        // only offered back to the person who received it.
         val code = if (isOtpDetectionEnabled()) OtpInbox.peek() else null
         if (code != null) lastSeenOtp = code.value
         view.setOtpChip(code?.value, code?.source)
-        view.setRecentClipChip(if (code == null) pendingClipChip else null)
+
+        // A copied clip is different: it can hold a password or a private
+        // message, so it stays out of sensitive fields entirely.
+        view.setRecentClipChip(if (code == null && !mustNotSuggest) pendingClipChip else null)
         if (code == null && pendingClipChip == null) updateSuggestions()
+    }
+
+    /**
+     * A notification listener can be killed with the keyboard's process. Asking
+     * the system to rebind it when the keyboard starts is the documented way to
+     * bring it back without the person having to visit Settings again.
+     */
+    private fun requestOtpListenerRebind() {
+        if (!isOtpDetectionEnabled()) return
+        try {
+            android.service.notification.NotificationListenerService.requestRebind(
+                android.content.ComponentName(this, KeyGuardNotificationListener::class.java)
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "could not rebind the notification listener", e)
+        }
     }
 
     private fun isOtpDetectionEnabled(): Boolean =

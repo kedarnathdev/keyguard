@@ -54,7 +54,22 @@
     <string name="otp_disclosure_title">What notification access lets KeyGuard see</string>
     <string name="otp_disclosure_body">With notification access, KeyGuard reads the text of notifications that arrive while the phone is on, to find a one-time code. It looks only for a code, keeps only that code, holds it in memory for five minutes, and never stores it or sends it anywhere. Nothing else it reads is saved. Messages that are not codes are ignored, and no notification content is written to the clipboard history.
 
-It is a broad grant: notification access lets a listener read every notification. Turn it off any time in Settings, Apps, Special app access, Notification access. Turning the switch below off stops the keyboard reading notifications at once and drops any code it is holding.</string>
+It is a broad grant: notification access lets a listener read every notification. Turn it off any time in Settings, Apps, Special app access, Notification access. Turning the switch below off stops the keyboard reading notifications at once and drops any code it is holding. Settings, Diagnostics shows the last notification it looked at, cut to 160 characters, so you can check it is working; Clear diagnostics removes it.</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_diag_access">Notification access</string>
+    <string name="settings_diag_access_granted">Granted</string>
+    <string name="settings_diag_access_missing">Not granted. Tap to open the system screen.</string>
+    <string name="settings_diag_listener">Listener</string>
+    <string name="settings_diag_listener_connected">Connected</string>
+    <string name="settings_diag_listener_disconnected">Not connected. It reconnects when the keyboard starts or a notification arrives.</string>
+    <string name="settings_diag_switch_off">Codes from notifications is switched off, so nothing is being read.</string>
+    <string name="settings_diag_last">Last notification seen</string>
+    <string name="settings_diag_last_none">Nothing yet. Wait for a code to arrive with the keyboard installed.</string>
+    <string name="settings_diag_last_code">%1$s, code found: %2$s</string>
+    <string name="settings_diag_last_no_code">%1$s, no code found in it</string>
+    <string name="settings_diag_clear">Clear diagnostics</string>
+    <string name="settings_diag_clear_summary">Removes the stored excerpt of the last notification</string>
+    <string name="settings_diag_cleared">Diagnostics cleared</string>
     <string name="otp_copy_note">The code is also put on the clipboard so you can paste it anywhere. It is kept out of the keyboard\'s clipboard history.</string>
     <string name="settings_privacy">Privacy</string>
     

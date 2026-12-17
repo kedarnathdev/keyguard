@@ -68,6 +68,24 @@ class OtpDetectorTest {
     }
 
     @Test
+    fun theRealJioMessageThatWasMissed() {
+        // The exact text of the notification that did not produce a chip:
+        // hyphenated "pass-word", the code twice, and an @www.jio.com #168197
+        // fragment at the end.
+        val text = "168197 is your One time pass-word (OTP) to sign-in to your account " +
+            "on www.jio.com. Please enter the OTP to proceed. @www.jio.com #168197"
+        assertEquals("168197", OtpDetector.extract(text))
+    }
+
+    @Test
+    fun aHyphenatedKeywordStillCounts() {
+        assertEquals("554433", OtpDetector.extract("554433 is your one-time pass-word"))
+        // "pass word" split by a space is not the keyword, and a message with
+        // no code wording at all is left alone on purpose.
+        assertNull(OtpDetector.extract("Use 554433 to sign in, it is your pass word"))
+    }
+
+    @Test
     fun nothingToFindInEmptyText() {
         assertNull(OtpDetector.extract(null))
         assertNull(OtpDetector.extract(""))

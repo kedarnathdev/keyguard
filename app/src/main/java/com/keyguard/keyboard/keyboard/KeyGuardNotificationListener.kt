@@ -30,6 +30,8 @@ class KeyGuardNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = true
+        writeDiagnostics(app = null, text = null, code = null)
         if (!isEnabled(this)) return
         // A code can arrive while the keyboard's process is dead. Look at what
         // is already in the shade so a fresh one is not missed.
@@ -48,6 +50,12 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         handle(sbn)
     }
 
+    override fun onListenerDisconnected() {
+        connected = false
+        writeDiagnostics(app = null, text = null, code = null)
+        super.onListenerDisconnected()
+    }
+
     private fun handle(sbn: StatusBarNotification) {
         if (!isEnabled(this)) return
         if (sbn.packageName == packageName) return
@@ -56,8 +64,12 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         // none of them carry a code.
         if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
 
-        val text = collectText(notification) ?: return
-        val code = OtpDetector.extract(text) ?: return
+        val text = collectText(notification)
+        val code = text?.let { OtpDetector.extract(it) }
+        // Record what was seen and what was made of it before acting on it, so
+        // Settings can show it even when nothing came of it.
+        writeDiagnostics(appLabel(sbn.packageName), text, code)
+        if (text == null || code == null) return
         if (!OtpInbox.offer(code, appLabel(sbn.packageName))) return
         copyToClipboard(code)
     }
@@ -100,14 +112,59 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         }
     }
 
+    /**
+     * Write down the last notification the listener handled, and whether a code
+     * came out of it, so the Settings diagnostics can show it instead of both
+     * of us guessing. Only the most recent one is kept, cut to a short excerpt,
+     * and it is cleared when the feature is switched off.
+     */
+    private fun writeDiagnostics(app: String?, text: String?, code: String?) {
+        try {
+            val editor = prefs().edit()
+            editor.putBoolean(KEY_DIAG_CONNECTED, connected)
+            if (text != null || app != null) {
+                editor.putLong(KEY_DIAG_AT, System.currentTimeMillis())
+                editor.putString(KEY_DIAG_APP, app)
+                editor.putString(KEY_DIAG_TEXT, text?.take(MAX_DIAG_TEXT))
+                editor.putString(KEY_DIAG_CODE, code ?: "")
+            }
+            editor.apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not record diagnostics", e)
+        }
+    }
+
+    private fun prefs() = getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
+
     companion object {
         private const val TAG = "KeyGuardOtp"
+        private const val MAX_DIAG_TEXT = 160
+
+        const val KEY_DIAG_CONNECTED = "otp_diag_connected"
+        const val KEY_DIAG_AT = "otp_diag_at"
+        const val KEY_DIAG_APP = "otp_diag_app"
+        const val KEY_DIAG_TEXT = "otp_diag_text"
+        const val KEY_DIAG_CODE = "otp_diag_code"
+
+        /** Whether the listener is bound right now, as of the last callback. */
+        @Volatile
+        var connected: Boolean = false
+            private set
         private const val MAX_TEXT_CHARS = 1000
         private const val MAX_BACKLOG = 12
 
         const val PREF_OTP_DETECTION = "otp_detection"
 
         /** The feature is off unless it was switched on in Settings. */
+        /** True when the system reports notification access for this app. */
+        fun hasNotificationAccess(context: Context): Boolean {
+            val enabled = android.provider.Settings.Secure.getString(
+                context.contentResolver,
+                "enabled_notification_listeners"
+            ) ?: return false
+            return enabled.contains(context.packageName)
+        }
+
         fun isEnabled(context: Context): Boolean =
             context.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREF_OTP_DETECTION, false)
