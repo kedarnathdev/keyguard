@@ -193,6 +193,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         hideClipboardPanel()
         startClipboardWatch()
         refreshStripChips()
+        scanNotificationsForCode()
     }
 
     override fun onFinishInput() {
@@ -380,18 +381,30 @@ class KeyGuardInputMethodService : InputMethodService() {
      */
     private fun requestOtpListenerRebind() {
         if (!isOtpDetectionEnabled()) return
-        try {
-            android.service.notification.NotificationListenerService.requestRebind(
-                android.content.ComponentName(this, KeyGuardNotificationListener::class.java)
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "could not rebind the notification listener", e)
-        }
+        KeyGuardNotificationListener.requestRebind(this)
+    }
+
+    /**
+     * Look at the notifications already in the shade when the keyboard opens.
+     *
+     * A code usually arrives while the keyboard is closed, and the notification
+     * listener may not have been running to hear it: Android can kill this app's
+     * process between uses, and a listener also stops delivering after the APK
+     * is replaced. Without this, a chip only ever appeared if the keyboard
+     * happened to be up at the moment the message landed.
+     */
+    private fun scanNotificationsForCode() {
+        if (!isOtpDetectionEnabled()) return
+        // Already holding a fresh code: nothing to look for.
+        if (OtpInbox.peek() != null) return
+        Thread {
+            val result = KeyGuardNotificationListener.scanActiveNow(this)
+            if (result.code != null) mainHandler.post { refreshStripChips() }
+        }.start()
     }
 
     private fun isOtpDetectionEnabled(): Boolean =
-        getSharedPreferences(KeyGuardApplication.PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KeyGuardNotificationListener.PREF_OTP_DETECTION, false)
+        KeyGuardNotificationListener.hasNotificationAccess(this)
 
     /** Tapping the code chip types it, and the code is then gone. */
     private fun onOtpChipTapped(code: String) {

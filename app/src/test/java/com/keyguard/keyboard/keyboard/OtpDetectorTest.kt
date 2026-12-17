@@ -86,6 +86,16 @@ class OtpDetectorTest {
     }
 
     @Test
+    fun theJioMessageThatArrivedOnHisPhone() {
+        // Word for word from the notification at 12:45, including the title the
+        // Messages app put above it and the code repeated at the end.
+        val body = "921613 is your One time pass-word (OTP) to sign-in to your account " +
+            "on www.jio.com. Please enter the OTP to proceed. @www.jio.com #921613"
+        assertEquals("921613", OtpDetector.extract(body))
+        assertEquals("921613", OtpDetector.extract("JX-JIONET-S $body"))
+    }
+
+    @Test
     fun nothingToFindInEmptyText() {
         assertNull(OtpDetector.extract(null))
         assertNull(OtpDetector.extract(""))

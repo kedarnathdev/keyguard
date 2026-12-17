@@ -31,7 +31,14 @@ class OtpChipSensitiveFieldTest {
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().clear().putBoolean(KeyGuardNotificationListener.PREF_OTP_DETECTION, true).commit()
+            .edit().clear().commit()
+        // The only switch for codes is the system's grant, so that is what a
+        // test has to give the app.
+        android.provider.Settings.Secure.putString(
+            context.contentResolver,
+            "enabled_notification_listeners",
+            "com.keyguard.keyboard/com.keyguard.keyboard.keyboard.KeyGuardNotificationListener"
+        )
         OtpInbox.reset()
         service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
         ReflectionHelpers.setField(
@@ -70,9 +77,29 @@ class OtpChipSensitiveFieldTest {
     }
 
     @Test
-    fun theCodeChipIsGoneWhenTheFeatureIsOff() {
-        service.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean(KeyGuardNotificationListener.PREF_OTP_DETECTION, false).commit()
+    fun theCodeChipShowsOnTheDecimalNumberPad() {
+        // The jio.com verify screen: a six-digit box that brings up the decimal
+        // number pad, which the keyboard treats as a numeric field.
+        val info = android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        service.onStartInput(info, false)
+
+        OtpInbox.offer("921613", "Messages", System.currentTimeMillis())
+        refresh()
+
+        assertEquals("921613", view.getVisibleOtpChip())
+    }
+
+    @Test
+    fun theCodeChipIsGoneWhenAccessIsNotGranted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        android.provider.Settings.Secure.putString(
+            context.contentResolver,
+            "enabled_notification_listeners",
+            ""
+        )
         OtpInbox.offer("168197", "Messages", System.currentTimeMillis())
         refresh()
 

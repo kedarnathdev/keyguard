@@ -47,14 +47,13 @@
     <string name="settings_text_input">Text Input</string>
     <string name="otp_listener_label">KeyGuard one-time codes</string>
     <string name="settings_otp_detection">Codes from notifications</string>
-    <string name="settings_otp_detection_summary">When a code arrives in a notification, copy it and show it above the keys. Off by default.</string>
+    <string name="settings_otp_on">On. A code that arrives in a notification is copied and shown above the keys.</string>
+    <string name="settings_otp_off">Off. Tap to allow notification access, which is the only switch for this.</string>
     <string name="settings_otp_access">Notification access</string>
-    <string name="settings_otp_access_granted">Granted. KeyGuard can read notification text to find codes.</string>
-    <string name="settings_otp_access_needed">Needed for codes from notifications. Tap to grant it.</string>
     <string name="otp_disclosure_title">What notification access lets KeyGuard see</string>
     <string name="otp_disclosure_body">With notification access, KeyGuard reads the text of notifications that arrive while the phone is on, to find a one-time code. It looks only for a code, keeps only that code, holds it in memory for five minutes, and never stores it or sends it anywhere. Nothing else it reads is saved. Messages that are not codes are ignored, and no notification content is written to the clipboard history.
 
-It is a broad grant: notification access lets a listener read every notification. Turn it off any time in Settings, Apps, Special app access, Notification access. Turning the switch below off stops the keyboard reading notifications at once and drops any code it is holding. Settings, Diagnostics shows the last notification it looked at, cut to 160 characters, so you can check it is working; Clear diagnostics removes it.</string>
+It is a broad grant: notification access lets a listener read every notification. Turn it off any time in Settings, Apps, Special app access, Notification access. Turning notification access off stops the keyboard reading notifications at once and drops any code it is holding. Settings, Diagnostics shows the last notification it looked at, cut to 160 characters, so you can check it is working; Clear diagnostics removes it.</string>
     <string name="settings_diagnostics">Diagnostics</string>
     <string name="settings_diag_access">Notification access</string>
     <string name="settings_diag_access_granted">Granted</string>
@@ -62,11 +61,17 @@ It is a broad grant: notification access lets a listener read every notification
     <string name="settings_diag_listener">Listener</string>
     <string name="settings_diag_listener_connected">Connected</string>
     <string name="settings_diag_listener_disconnected">Not connected. It reconnects when the keyboard starts or a notification arrives.</string>
-    <string name="settings_diag_switch_off">Codes from notifications is switched off, so nothing is being read.</string>
+    <string name="settings_diag_switch_off">Notification access is not granted, so nothing is being read.</string>
     <string name="settings_diag_last">Last notification seen</string>
-    <string name="settings_diag_last_none">Nothing yet. Wait for a code to arrive with the keyboard installed.</string>
+    <string name="settings_diag_last_none">Nothing yet. %1$d notifications looked at since install.</string>
     <string name="settings_diag_last_code">%1$s, code found: %2$s</string>
     <string name="settings_diag_last_no_code">%1$s, no code found in it</string>
+    <string name="settings_diag_scan">Scan notifications now</string>
+    <string name="settings_diag_scan_summary">Looks at the notifications already in the shade</string>
+    <string name="settings_diag_scanning">Scanning…</string>
+    <string name="settings_diag_scan_found">Looked at %1$d notifications. Code found: %2$s</string>
+    <string name="settings_diag_scan_none">Looked at %1$d notifications. No code in any of them.</string>
+    <string name="settings_diag_scan_no_listener">The listener is not connected yet, so it was asked to reconnect. Run the scan again in a moment.</string>
     <string name="settings_diag_clear">Clear diagnostics</string>
     <string name="settings_diag_clear_summary">Removes the stored excerpt of the last notification</string>
     <string name="settings_diag_cleared">Diagnostics cleared</string>

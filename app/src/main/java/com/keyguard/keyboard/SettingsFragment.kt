@@ -41,18 +41,13 @@ class SettingsFragment : PreferenceFragmentCompat() {
             true
         }
 
-        // One-time codes come from notifications, which needs the user's
-        // notification-access grant. Turning the switch on explains what that
-        // grant means before anything is opened.
-        findPreference<SwitchPreferenceCompat>("otp_detection")
-            ?.setOnPreferenceChangeListener { _, newValue ->
-                if (newValue == true && !hasNotificationAccess()) {
-                    showOtpDisclosure()
-                }
-                true
-            }
-
-        findPreference<Preference>("otp_access")?.setOnPreferenceClickListener {
+        // One-time codes come from notifications, and the only switch is the
+        // system's notification-access grant. This row reports that grant and
+        // opens the screen that changes it. There used to be a second switch of
+        // ours as well, off by default: granting access without also flipping
+        // that switch left the listener returning at its first line for every
+        // notification while the system screen showed access allowed.
+        findPreference<Preference>("otp_detection")?.setOnPreferenceClickListener {
             showOtpDisclosure()
             true
         }
@@ -65,6 +60,10 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
         findPreference<Preference>("diag_last")?.setOnPreferenceClickListener {
             showLastNotification()
+            true
+        }
+        findPreference<Preference>("diag_scan")?.setOnPreferenceClickListener {
+            scanNow()
             true
         }
         findPreference<Preference>("diag_clear")?.setOnPreferenceClickListener {
@@ -101,22 +100,32 @@ class SettingsFragment : PreferenceFragmentCompat() {
             getString(R.string.settings_diag_access_missing)
         }
 
-        val enabled = prefs().getBoolean(KeyGuardNotificationListener.PREF_OTP_DETECTION, false)
+        val enabled = KeyGuardNotificationListener.isEnabled(requireContext())
         findPreference<Preference>("diag_listener")?.summary = when {
-            !enabled -> getString(R.string.settings_diag_switch_off)
-            !granted -> getString(R.string.settings_diag_access_missing)
+            !granted || !enabled -> getString(R.string.settings_diag_access_missing)
             KeyGuardNotificationListener.connected -> getString(R.string.settings_diag_listener_connected)
             else -> getString(R.string.settings_diag_listener_disconnected)
         }
 
+        val seen = prefs().getInt(KeyGuardNotificationListener.KEY_DIAG_SEEN, 0)
         val app = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
         val at = prefs().getLong(KeyGuardNotificationListener.KEY_DIAG_AT, 0L)
         val code = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
         val last = findPreference<Preference>("diag_last")
         last?.summary = when {
-            app == null || at == 0L -> getString(R.string.settings_diag_last_none)
+            app == null || at == 0L -> getString(R.string.settings_diag_last_none, seen)
             code.isNullOrEmpty() -> getString(R.string.settings_diag_last_no_code, app)
             else -> getString(R.string.settings_diag_last_code, app, code)
+        }
+
+        val scanAt = prefs().getLong(KeyGuardNotificationListener.KEY_DIAG_SCAN_AT, 0L)
+        val scanCount = prefs().getInt(KeyGuardNotificationListener.KEY_DIAG_SCAN_COUNT, 0)
+        val scanCode = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_SCAN_CODE, null)
+        findPreference<Preference>("diag_scan")?.summary = when {
+            scanAt == 0L -> getString(R.string.settings_diag_scan_summary)
+            !scanCode.isNullOrEmpty() ->
+                getString(R.string.settings_diag_scan_found, scanCount, scanCode)
+            else -> getString(R.string.settings_diag_scan_none, scanCount)
         }
     }
 
@@ -127,7 +136,12 @@ class SettingsFragment : PreferenceFragmentCompat() {
         if (app == null || text == null) {
             AlertDialog.Builder(requireContext())
                 .setTitle(R.string.settings_diag_last)
-                .setMessage(R.string.settings_diag_last_none)
+                .setMessage(
+                    getString(
+                        R.string.settings_diag_last_none,
+                        prefs().getInt(KeyGuardNotificationListener.KEY_DIAG_SEEN, 0)
+                    )
+                )
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             return
@@ -161,16 +175,54 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     override fun onResume() {
         super.onResume()
-        updateOtpAccessSummary()
+        // Back from the system's access screen: the listener is usually not
+        // bound yet, so ask the system for it and show the real state.
+        if (hasNotificationAccess()) {
+            KeyGuardNotificationListener.requestRebind(requireContext())
+        }
+        updateOtpSummary()
         refreshDiagnostics()
     }
 
-    private fun updateOtpAccessSummary() {
-        findPreference<Preference>("otp_access")?.summary = if (hasNotificationAccess()) {
-            getString(R.string.settings_otp_access_granted)
+    private fun updateOtpSummary() {
+        findPreference<Preference>("otp_detection")?.summary = if (hasNotificationAccess()) {
+            getString(R.string.settings_otp_on)
         } else {
-            getString(R.string.settings_otp_access_needed)
+            getString(R.string.settings_otp_off)
         }
+    }
+
+    /**
+     * Look at the notifications already in the shade, right now, and say what
+     * came out of it. This is the check that settles whether a missing chip is
+     * the listener or the matcher.
+     */
+    private fun scanNow() {
+        if (!hasNotificationAccess()) {
+            showOtpDisclosure()
+            return
+        }
+        findPreference<Preference>("diag_scan")?.summary = getString(R.string.settings_diag_scanning)
+        val context = requireContext().applicationContext
+        Thread {
+            val result = KeyGuardNotificationListener.scanActiveNow(context)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (!isAdded) return@post
+                refreshDiagnostics()
+                val message = when {
+                    result.code != null ->
+                        getString(R.string.settings_diag_scan_found, result.scanned, result.code)
+                    result.scanned > 0 ->
+                        getString(R.string.settings_diag_scan_none, result.scanned)
+                    else -> getString(R.string.settings_diag_scan_no_listener)
+                }
+                AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.settings_diag_scan)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun hasNotificationAccess(): Boolean {

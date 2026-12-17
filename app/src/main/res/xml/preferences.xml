@@ -80,17 +80,10 @@
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
 
-        <SwitchPreferenceCompat
+        <Preference
             android:key="otp_detection"
             android:title="@string/settings_otp_detection"
-            android:summary="@string/settings_otp_detection_summary"
-            android:defaultValue="false"
-            app:iconSpaceReserved="false" />
-
-        <Preference
-            android:key="otp_access"
-            android:title="@string/settings_otp_access"
-            android:summary="@string/settings_otp_access_needed"
+            android:summary="@string/settings_otp_off"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
     
@@ -114,6 +107,12 @@
             android:key="diag_last"
             android:title="@string/settings_diag_last"
             android:summary="@string/settings_diag_last_none"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="diag_scan"
+            android:title="@string/settings_diag_scan"
+            android:summary="@string/settings_diag_scan_summary"
             app:iconSpaceReserved="false" />
 
         <Preference

@@ -3,6 +3,7 @@ package com.keyguard.keyboard.keyboard
 import android.app.Notification
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -21,28 +22,33 @@ import android.util.Log
  * permission. It is what other keyboards do.
  *
  * The grant is broad: notification access lets a listener read every
- * notification. So the feature is off until it is switched on in Settings,
- * this service does nothing while it is off, and only the text of a
- * notification is examined, never stored, and only a code that matches is kept
- * (in memory, for five minutes).
+ * notification. So only the text of a notification is examined, never stored,
+ * and only a code that matches is kept (in memory, for five minutes).
+ *
+ * There is one switch for the whole feature and it is the system's grant, not
+ * a second preference of ours. See [isEnabled].
  */
 class KeyGuardNotificationListener : NotificationListenerService() {
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        instance = this
         connected = true
         writeDiagnostics(app = null, text = null, code = null)
         if (!isEnabled(this)) return
         // A code can arrive while the keyboard's process is dead. Look at what
         // is already in the shade so a fresh one is not missed.
-        try {
-            activeNotifications
-                ?.sortedByDescending { it.postTime }
-                ?.take(MAX_BACKLOG)
-                ?.forEach { handle(it) }
-        } catch (e: Exception) {
-            Log.w(TAG, "could not read active notifications", e)
-        }
+        scanBacklog()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -52,11 +58,12 @@ class KeyGuardNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         connected = false
+        if (instance === this) instance = null
         writeDiagnostics(app = null, text = null, code = null)
         super.onListenerDisconnected()
     }
 
-    private fun handle(sbn: StatusBarNotification) {
+    internal fun handle(sbn: StatusBarNotification) {
         if (!isEnabled(this)) return
         if (sbn.packageName == packageName) return
         val notification = sbn.notification ?: return
@@ -64,14 +71,49 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         // none of them carry a code.
         if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
 
+        val label = appLabel(sbn.packageName)
         val text = collectText(notification)
         val code = text?.let { OtpDetector.extract(it) }
+        countSeen()
         // Record what was seen and what was made of it before acting on it, so
         // Settings can show it even when nothing came of it.
-        writeDiagnostics(appLabel(sbn.packageName), text, code)
+        writeDiagnostics(label, text, code)
         if (text == null || code == null) return
-        if (!OtpInbox.offer(code, appLabel(sbn.packageName))) return
+
+        // Age a code from when the notification was posted, not from when it was
+        // read. Reading the shade when the keyboard opens must not hand back a
+        // code that arrived half an hour ago as if it were fresh.
+        val now = System.currentTimeMillis()
+        val receivedAt = if (sbn.postTime in 1 until now) sbn.postTime else now
+        if (now - receivedAt > OtpInbox.TTL_MILLIS) return
+
+        if (!OtpInbox.offer(code, label, receivedAt)) return
         copyToClipboard(code)
+    }
+
+    /**
+     * Read the notifications already in the shade and look for a code in them.
+     *
+     * Called when the listener connects, and when the keyboard is shown, because
+     * the code usually arrives while the keyboard is closed and its process may
+     * not have been alive to hear [onNotificationPosted].
+     */
+    internal fun scanBacklog(): ScanResult {
+        val posted = try {
+            activeNotifications
+        } catch (e: Exception) {
+            Log.w(TAG, "could not read active notifications", e)
+            null
+        } ?: return ScanResult(0, null)
+
+        var scanned = 0
+        for (sbn in posted.sortedByDescending { it.postTime }.take(MAX_BACKLOG)) {
+            scanned++
+            handle(sbn)
+        }
+        val code = OtpInbox.peek()?.value
+        writeScanResult(scanned, code)
+        return ScanResult(scanned, code)
     }
 
     /**
@@ -112,6 +154,16 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         }
     }
 
+    /** How many notifications the listener has looked at, so a report can say whether any arrived. */
+    private fun countSeen() {
+        try {
+            val p = prefs()
+            p.edit().putInt(KEY_DIAG_SEEN, p.getInt(KEY_DIAG_SEEN, 0) + 1).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not count notifications", e)
+        }
+    }
+
     /**
      * Write down the last notification the listener handled, and whether a code
      * came out of it, so the Settings diagnostics can show it instead of both
@@ -134,28 +186,53 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         }
     }
 
+    /** The result of the last scan of the shade, for the Diagnostics screen. */
+    private fun writeScanResult(scanned: Int, code: String?) {
+        try {
+            prefs().edit()
+                .putLong(KEY_DIAG_SCAN_AT, System.currentTimeMillis())
+                .putInt(KEY_DIAG_SCAN_COUNT, scanned)
+                .putString(KEY_DIAG_SCAN_CODE, code ?: "")
+                .apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not record the scan result", e)
+        }
+    }
+
     private fun prefs() = getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** What a scan of the shade found. */
+    data class ScanResult(val scanned: Int, val code: String?)
 
     companion object {
         private const val TAG = "KeyGuardOtp"
         private const val MAX_DIAG_TEXT = 160
+        private const val MAX_TEXT_CHARS = 1000
+        private const val MAX_BACKLOG = 12
 
         const val KEY_DIAG_CONNECTED = "otp_diag_connected"
         const val KEY_DIAG_AT = "otp_diag_at"
         const val KEY_DIAG_APP = "otp_diag_app"
         const val KEY_DIAG_TEXT = "otp_diag_text"
         const val KEY_DIAG_CODE = "otp_diag_code"
+        const val KEY_DIAG_SEEN = "otp_diag_seen"
+        const val KEY_DIAG_SCAN_AT = "otp_diag_scan_at"
+        const val KEY_DIAG_SCAN_COUNT = "otp_diag_scan_count"
+        const val KEY_DIAG_SCAN_CODE = "otp_diag_scan_code"
 
         /** Whether the listener is bound right now, as of the last callback. */
         @Volatile
         var connected: Boolean = false
             private set
-        private const val MAX_TEXT_CHARS = 1000
-        private const val MAX_BACKLOG = 12
 
-        const val PREF_OTP_DETECTION = "otp_detection"
+        /**
+         * The listener the system has bound, if any. The keyboard's process and
+         * the listener's are the same one, so the keyboard can ask it to look at
+         * the shade instead of waiting for the next notification to arrive.
+         */
+        @Volatile
+        private var instance: KeyGuardNotificationListener? = null
 
-        /** The feature is off unless it was switched on in Settings. */
         /** True when the system reports notification access for this app. */
         fun hasNotificationAccess(context: Context): Boolean {
             val enabled = android.provider.Settings.Secure.getString(
@@ -165,8 +242,53 @@ class KeyGuardNotificationListener : NotificationListenerService() {
             return enabled.contains(context.packageName)
         }
 
-        fun isEnabled(context: Context): Boolean =
-            context.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(PREF_OTP_DETECTION, false)
+        /**
+         * The feature has one switch, and it is the system's grant.
+         *
+         * There used to be a second switch in Settings on top of it, off by
+         * default. Granting notification access without also flipping that
+         * switch left the listener returning at its first line for every
+         * notification, so nothing was read and no chip could appear, with the
+         * system screen showing access granted the whole time.
+         */
+        fun isEnabled(context: Context): Boolean = hasNotificationAccess(context)
+
+        /**
+         * Look at the notifications already in the shade now, through the live
+         * listener. Returns what it found; when the listener is not bound, asks
+         * the system to bind it again, and the connect that follows scans.
+         */
+        fun scanActiveNow(context: Context): ScanResult {
+            if (!hasNotificationAccess(context)) return ScanResult(0, null)
+            val live = instance
+            if (live == null) {
+                requestRebind(context)
+                return ScanResult(0, null)
+            }
+            return try {
+                live.scanBacklog()
+            } catch (e: Exception) {
+                Log.w(TAG, "could not scan notifications", e)
+                ScanResult(0, null)
+            }
+        }
+
+        /**
+         * Ask the system to bind the listener again.
+         *
+         * A listener commonly stops delivering after the app is reinstalled or
+         * replaced, and only comes back on a reboot or after toggling access.
+         * The platform documents this call as the one safe thing to do while
+         * disconnected.
+         */
+        fun requestRebind(context: Context) {
+            try {
+                NotificationListenerService.requestRebind(
+                    ComponentName(context, KeyGuardNotificationListener::class.java)
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "could not rebind the notification listener", e)
+            }
+        }
     }
 }
