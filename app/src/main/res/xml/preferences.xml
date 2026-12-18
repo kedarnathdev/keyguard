@@ -110,6 +110,12 @@
             app:iconSpaceReserved="false" />
 
         <Preference
+            android:key="diag_component"
+            android:title="@string/settings_diag_component"
+            android:summary="@string/settings_diag_component_listed"
+            app:iconSpaceReserved="false" />
+
+        <Preference
             android:key="diag_scan"
             android:title="@string/settings_diag_scan"
             android:summary="@string/settings_diag_scan_summary"

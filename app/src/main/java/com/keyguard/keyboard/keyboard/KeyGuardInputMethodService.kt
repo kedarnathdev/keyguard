@@ -464,6 +464,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
         panel.setTheme(view.getTheme())
         panel.bind(history.entries())
+        panel.setStatus(codeStatusLine())
         val params = panel.layoutParams as? FrameLayout.LayoutParams
         if (params != null && view.measuredHeight > 0) {
             params.height = view.measuredHeight
@@ -476,8 +477,34 @@ class KeyGuardInputMethodService : InputMethodService() {
         }
     }
 
-    private fun hideClipboardPanel() {
-        val panel = clipboardPanel ?: return
+    /**
+     * One line for the clipboard panel saying why there is no code chip, so a
+     * missing chip explains itself without anyone opening Settings. Null when a
+     * code was found, so the panel stays quiet when the feature works.
+     */
+    private fun codeStatusLine(): String? {
+        if (!KeyGuardNotificationListener.hasNotificationAccess(this)) {
+            return getString(R.string.codes_status_no_access)
+        }
+        val prefs = getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
+        val app = prefs.getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
+        val code = prefs.getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
+        val redacted = prefs.getBoolean(KeyGuardNotificationListener.KEY_DIAG_REDACTED, false)
+        if (app == null) {
+            return if (KeyGuardNotificationListener.connected) {
+                getString(R.string.codes_status_nothing_seen)
+            } else {
+                getString(R.string.codes_status_not_connected)
+            }
+        }
+        return when {
+            redacted -> getString(R.string.codes_status_redacted, app)
+            code.isNullOrEmpty() -> getString(R.string.codes_status_no_code, app)
+            else -> null
+        }
+    }
+
+    private fun hideClipboardPanel() {        val panel = clipboardPanel ?: return
         if (panel.visibility == View.GONE) return
         panel.visibility = View.GONE
     }
@@ -495,6 +522,19 @@ class KeyGuardInputMethodService : InputMethodService() {
     )
 
     private val clipboardPanelListener = object : ClipboardPanelView.Listener {
+        override fun onOpenDiagnostics() {
+            // The panel is a keyboard window, so KeyGuard's own settings have to
+            // be started as a new task.
+            try {
+                startActivity(
+                    android.content.Intent(this@KeyGuardInputMethodService, MainActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "could not open KeyGuard settings", e)
+            }
+        }
+
         override fun onPaste(text: String) {
             val ic = currentInputConnection ?: return
             // Put it back on the system clipboard as well, so a paste anywhere

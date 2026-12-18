@@ -125,6 +125,43 @@ class OtpListenerPipelineTest {
     }
 
     @Test
+    fun anOlderMessageInTheThreadIsNotMistakenForTheNewCode() {
+        // A thread where the newest message has the new code and an older one
+        // holds a four-digit code from a previous login. Only the newest may be
+        // read, or the old digits can win and get copied instead.
+        val notification = Notification().apply {
+            extras.putCharSequence(Notification.EXTRA_TITLE, "JX-JIONET-S")
+            val messages = arrayOf<android.os.Parcelable>(
+                android.os.Bundle().apply {
+                    putCharSequence("text", "1376 is your One time pass-word (OTP)")
+                    putLong("time", 1000L)
+                },
+                android.os.Bundle().apply {
+                    putCharSequence("text", "826392 is your One time pass-word (OTP)")
+                    putLong("time", 2000L)
+                }
+            )
+            extras.putParcelableArray(Notification.EXTRA_MESSAGES, messages)
+        }
+        val sbn = StatusBarNotification(
+            "com.google.android.apps.messaging",
+            "com.google.android.apps.messaging",
+            1,
+            null,
+            1000,
+            1000,
+            0,
+            notification,
+            android.os.Process.myUserHandle(),
+            System.currentTimeMillis()
+        )
+
+        listener.handle(sbn)
+
+        assertEquals("826392", OtpInbox.peek()?.value)
+    }
+
+    @Test
     fun aDismissedCodeIsNotBroughtBackByTheSameNotification() {
         listener.handle(notification(jioText))
         OtpInbox.clear()

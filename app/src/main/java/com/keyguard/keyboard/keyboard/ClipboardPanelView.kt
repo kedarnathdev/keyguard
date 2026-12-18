@@ -38,6 +38,9 @@ class ClipboardPanelView(
         fun onTogglePin(id: Long)
         fun onClearUnpinned()
         fun onClose()
+
+        /** Open KeyGuard's own settings, where Diagnostics lives. */
+        fun onOpenDiagnostics()
     }
 
     /**
@@ -137,6 +140,12 @@ class ClipboardPanelView(
     private val rows: LinearLayout = LinearLayout(context)
     private val empty: TextView = TextView(context)
 
+    /**
+     * One quiet line at the bottom saying what the code reader can see, so a
+     * missing chip explains itself without anyone opening Settings.
+     */
+    private val status: TextView = TextView(context)
+
     private var theme: KeyboardTheme = KeyboardThemes.gboardDark
 
     init {
@@ -195,7 +204,22 @@ class ClipboardPanelView(
 
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(empty, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        status.setPadding(dp(4f), dp(4f), dp(4f), dp(6f))
+        status.visibility = GONE
+        status.setOnClickListener { listener.onOpenDiagnostics() }
+        addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
+
+    /** Show, or hide with null, the line that explains a missing code chip. */
+    fun setStatus(text: String?) {
+        status.text = text ?: ""
+        status.visibility = if (text.isNullOrBlank()) GONE else VISIBLE
+    }
+
+    fun getStatusText(): String? =
+        if (status.visibility == VISIBLE) status.text?.toString() else null
 
     /** Paint the panel in the keyboard's current theme. */
     fun setTheme(theme: KeyboardTheme) {
@@ -206,6 +230,7 @@ class ClipboardPanelView(
         clearButton.setTextColor(theme.keyText)
         closeButton.setTextColor(theme.keyText)
         empty.setTextColor(theme.keyHintText)
+        status.setTextColor(theme.keyHintText)
         for (index in 0 until rows.childCount) {
             styleRow(rows.getChildAt(index) as LinearLayout)
         }

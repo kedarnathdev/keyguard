@@ -106,8 +106,12 @@ class KeyGuardNotificationListener : NotificationListenerService() {
             activeNotifications
         } catch (e: Exception) {
             Log.w(TAG, "could not read active notifications", e)
-            null
-        } ?: return ScanResult(0, null)
+            return ScanResult(ScanOutcome.ERROR, 0, null, e.javaClass.simpleName)
+        }
+        if (posted == null || posted.isEmpty()) {
+            writeScanResult(ScanOutcome.EMPTY, 0, null, null)
+            return ScanResult(ScanOutcome.EMPTY, 0, null, null)
+        }
 
         var scanned = 0
         for (sbn in posted.sortedByDescending { it.postTime }.take(MAX_BACKLOG)) {
@@ -115,8 +119,9 @@ class KeyGuardNotificationListener : NotificationListenerService() {
             handle(sbn)
         }
         val code = OtpInbox.peek()?.value
-        writeScanResult(scanned, code)
-        return ScanResult(scanned, code)
+        val outcome = if (code != null) ScanOutcome.FOUND else ScanOutcome.NO_CODE
+        writeScanResult(outcome, scanned, code, null)
+        return ScanResult(outcome, scanned, code, null)
     }
 
     /**
@@ -138,16 +143,23 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         val extras = notification.extras ?: return null
         val parts = ArrayList<String>(6)
         extras.getCharSequence(Notification.EXTRA_TITLE)?.let { parts.add(it.toString()) }
-        extras.getCharSequence(Notification.EXTRA_TEXT)?.let { parts.add(it.toString()) }
-        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { parts.add(it.toString()) }
-        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.let { parts.add(it.toString()) }
-        extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.let { parts.add(it.toString()) }
-        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            ?.forEach { parts.add(it.toString()) }
-        // A messaging app can put the text only in its message list. The newest
-        // message is the one a code arrives in; an older one would look as fresh
-        // as this notification.
-        newestMessage(extras)?.let { parts.add(it) }
+
+        // A messaging app can put the conversation in a message list. Read only
+        // its newest message: the list is the whole thread, and a code from an
+        // earlier message would arrive looking as fresh as this notification.
+        // Mixing the old lines in with the new text is how a stale code can be
+        // picked over the one that just arrived.
+        val newest = newestMessage(extras)
+        if (newest != null) {
+            parts.add(newest)
+        } else {
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.let { parts.add(it.toString()) }
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { parts.add(it.toString()) }
+            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.let { parts.add(it.toString()) }
+            extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.let { parts.add(it.toString()) }
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.forEach { parts.add(it.toString()) }
+        }
         if (parts.isEmpty()) return null
         return parts.joinToString(" ").take(MAX_TEXT_CHARS)
     }
@@ -228,12 +240,14 @@ class KeyGuardNotificationListener : NotificationListenerService() {
     }
 
     /** The result of the last scan of the shade, for the Diagnostics screen. */
-    private fun writeScanResult(scanned: Int, code: String?) {
+    private fun writeScanResult(outcome: ScanOutcome, scanned: Int, code: String?, detail: String?) {
         try {
             prefs().edit()
                 .putLong(KEY_DIAG_SCAN_AT, System.currentTimeMillis())
                 .putInt(KEY_DIAG_SCAN_COUNT, scanned)
                 .putString(KEY_DIAG_SCAN_CODE, code ?: "")
+                .putString(KEY_DIAG_SCAN_OUTCOME, outcome.name)
+                .putString(KEY_DIAG_SCAN_DETAIL, detail ?: "")
                 .apply()
         } catch (e: Exception) {
             Log.w(TAG, "could not record the scan result", e)
@@ -242,8 +256,29 @@ class KeyGuardNotificationListener : NotificationListenerService() {
 
     private fun prefs() = getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** What a scan of the shade found. */
-    data class ScanResult(val scanned: Int, val code: String?)
+    /** Why a scan of the shade came out the way it did. */
+    enum class ScanOutcome {
+        /** Notification access is not granted, so there is nothing to ask. */
+        NO_ACCESS,
+        /** Access is granted but the system has not bound the listener. */
+        NOT_BOUND,
+        /** The listener is bound and the shade held no notifications at all. */
+        EMPTY,
+        /** The listener is bound and the shade held notifications, none with a code. */
+        NO_CODE,
+        /** A code came out of it. */
+        FOUND,
+        /** The system refused the call. */
+        ERROR,
+    }
+
+    /** What a scan of the shade found, and why when it found nothing. */
+    data class ScanResult(
+        val outcome: ScanOutcome,
+        val scanned: Int,
+        val code: String?,
+        val detail: String?
+    )
 
     companion object {
         private const val TAG = "KeyGuardOtp"
@@ -261,6 +296,8 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         const val KEY_DIAG_SCAN_AT = "otp_diag_scan_at"
         const val KEY_DIAG_SCAN_COUNT = "otp_diag_scan_count"
         const val KEY_DIAG_SCAN_CODE = "otp_diag_scan_code"
+        const val KEY_DIAG_SCAN_OUTCOME = "otp_diag_scan_outcome"
+        const val KEY_DIAG_SCAN_DETAIL = "otp_diag_scan_detail"
 
         /** Whether the listener is bound right now, as of the last callback. */
         @Volatile
@@ -301,17 +338,76 @@ class KeyGuardNotificationListener : NotificationListenerService() {
          * the system to bind it again, and the connect that follows scans.
          */
         fun scanActiveNow(context: Context): ScanResult {
-            if (!hasNotificationAccess(context)) return ScanResult(0, null)
+            if (!hasNotificationAccess(context)) {
+                return ScanResult(ScanOutcome.NO_ACCESS, 0, null, null)
+            }
             val live = instance
             if (live == null) {
+                // Ask the system for the binding. The next scan, after it
+                // connects, is the one that can read anything.
                 requestRebind(context)
-                return ScanResult(0, null)
+                recordOutcome(context, ScanOutcome.NOT_BOUND, 0, null, null)
+                return ScanResult(ScanOutcome.NOT_BOUND, 0, null, null)
             }
             return try {
                 live.scanBacklog()
             } catch (e: Exception) {
                 Log.w(TAG, "could not scan notifications", e)
-                ScanResult(0, null)
+                recordOutcome(context, ScanOutcome.ERROR, 0, null, e.javaClass.simpleName)
+                ScanResult(ScanOutcome.ERROR, 0, null, e.javaClass.simpleName)
+            }
+        }
+
+        /** Save the outcome when the scan never reached the service itself. */
+        private fun recordOutcome(
+            context: Context,
+            outcome: ScanOutcome,
+            scanned: Int,
+            code: String?,
+            detail: String?
+        ) {
+            try {
+                context.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(KEY_DIAG_SCAN_AT, System.currentTimeMillis())
+                    .putInt(KEY_DIAG_SCAN_COUNT, scanned)
+                    .putString(KEY_DIAG_SCAN_CODE, code ?: "")
+                    .putString(KEY_DIAG_SCAN_OUTCOME, outcome.name)
+                    .putString(KEY_DIAG_SCAN_DETAIL, detail ?: "")
+                    .apply()
+            } catch (e: Exception) {
+                Log.w(TAG, "could not record the scan outcome", e)
+            }
+        }
+
+        /**
+         * Whether the system holds this exact component in its notification
+         * access list, and whether the component is enabled at all. A listener
+         * that is disabled, or that the list names differently from the class
+         * we ask to rebind, leaves access looking granted while nothing binds.
+         */
+        fun componentState(context: Context): String {
+            val component = ComponentName(context, KeyGuardNotificationListener::class.java)
+            val flat = component.flattenToString()
+            val listed = try {
+                val enabled = android.provider.Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners"
+                ) ?: ""
+                enabled.split(':').any { it.equals(flat, true) }
+            } catch (e: Exception) {
+                false
+            }
+            val enabled = try {
+                context.packageManager.getComponentEnabledSetting(component) !=
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            } catch (e: Exception) {
+                true
+            }
+            return when {
+                !enabled -> "disabled"
+                listed -> "listed"
+                else -> "not listed"
             }
         }
 

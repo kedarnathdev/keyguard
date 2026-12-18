@@ -68,6 +68,15 @@ It is a broad grant: notification access lets a listener read every notification
     <string name="settings_diag_last_code">%1$s, code found: %2$s</string>
     <string name="settings_diag_last_no_code">%1$s, no code found in it</string>
     <string name="settings_diag_last_redacted">%1$s, Android hid its text from KeyGuard</string>
+    <string name="settings_diag_component">Listener component</string>
+    <string name="settings_diag_component_listed">Registered in the system\'s notification access list</string>
+    <string name="settings_diag_component_not_listed">Not in the system\'s notification access list, so nothing will bind</string>
+    <string name="settings_diag_component_disabled">Disabled, so nothing will bind</string>
+    <string name="settings_diag_scan_no_access">Notification access is not granted, so there is nothing to read.</string>
+    <string name="settings_diag_scan_not_bound">Notification access is granted, but the system has not bound the listener. It was asked to reconnect; run the scan again in a moment.</string>
+    <string name="settings_diag_scan_empty">The listener is bound and the shade is empty right now. No notifications at all to read.</string>
+    <string name="settings_diag_scan_no_code">The listener is bound and looked at %1$d notifications. None held a code.</string>
+    <string name="settings_diag_scan_error">The system refused the read (%1$s).</string>
     <string name="settings_diag_scan">Scan notifications now</string>
     <string name="settings_diag_scan_summary">Looks at the notifications already in the shade</string>
     <string name="settings_diag_scanning">Scanning…</string>
@@ -77,6 +86,11 @@ It is a broad grant: notification access lets a listener read every notification
     <string name="settings_diag_clear">Clear diagnostics</string>
     <string name="settings_diag_clear_summary">Removes the stored excerpt of the last notification</string>
     <string name="settings_diag_cleared">Diagnostics cleared</string>
+    <string name="codes_status_no_access">Codes: notification access is off. Tap to open Settings.</string>
+    <string name="codes_status_not_connected">Codes: on, but the notification listener is not connected. Tap for details.</string>
+    <string name="codes_status_nothing_seen">Codes: on, no notification read yet. Tap for details.</string>
+    <string name="codes_status_redacted">Codes: on, Android hid the last notification\'s text from %1$s. Tap for details.</string>
+    <string name="codes_status_no_code">Codes: on, the last notification from %1$s held no code. Tap for details.</string>
     <string name="otp_copy_note">The code is also put on the clipboard so you can paste it anywhere. It is kept out of the keyboard\'s clipboard history.</string>
     <string name="settings_privacy">Privacy</string>
     

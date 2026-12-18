@@ -125,11 +125,27 @@ class SettingsFragment : PreferenceFragmentCompat() {
         val scanAt = prefs().getLong(KeyGuardNotificationListener.KEY_DIAG_SCAN_AT, 0L)
         val scanCount = prefs().getInt(KeyGuardNotificationListener.KEY_DIAG_SCAN_COUNT, 0)
         val scanCode = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_SCAN_CODE, null)
+        val scanOutcome = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_SCAN_OUTCOME, null)
+        val scanDetail = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_SCAN_DETAIL, null)
+        val lastScan = when (scanOutcome) {
+            null -> null
+            else -> KeyGuardNotificationListener.ScanResult(
+                KeyGuardNotificationListener.ScanOutcome.valueOf(scanOutcome),
+                scanCount,
+                scanCode?.takeIf { it.isNotEmpty() },
+                scanDetail?.takeIf { it.isNotEmpty() }
+            )
+        }
         findPreference<Preference>("diag_scan")?.summary = when {
-            scanAt == 0L -> getString(R.string.settings_diag_scan_summary)
-            !scanCode.isNullOrEmpty() ->
-                getString(R.string.settings_diag_scan_found, scanCount, scanCode)
-            else -> getString(R.string.settings_diag_scan_none, scanCount)
+            scanAt == 0L || lastScan == null -> getString(R.string.settings_diag_scan_summary)
+            else -> scanMessage(lastScan)
+        }
+
+        val component = KeyGuardNotificationListener.componentState(requireContext())
+        findPreference<Preference>("diag_component")?.summary = when (component) {
+            "disabled" -> getString(R.string.settings_diag_component_disabled)
+            "listed" -> getString(R.string.settings_diag_component_listed)
+            else -> getString(R.string.settings_diag_component_not_listed)
         }
     }
 
@@ -201,6 +217,28 @@ class SettingsFragment : PreferenceFragmentCompat() {
      * came out of it. This is the check that settles whether a missing chip is
      * the listener or the matcher.
      */
+    /**
+     * Say exactly why a scan came out the way it did.
+     *
+     * "No notifications found" covered three different faults: access not
+     * granted, the listener never bound, and a genuinely empty shade. Telling
+     * them apart is the difference between a fix and another guess.
+     */
+    private fun scanMessage(result: KeyGuardNotificationListener.ScanResult): String = when (result.outcome) {
+        KeyGuardNotificationListener.ScanOutcome.NO_ACCESS ->
+            getString(R.string.settings_diag_scan_no_access)
+        KeyGuardNotificationListener.ScanOutcome.NOT_BOUND ->
+            getString(R.string.settings_diag_scan_not_bound)
+        KeyGuardNotificationListener.ScanOutcome.EMPTY ->
+            getString(R.string.settings_diag_scan_empty)
+        KeyGuardNotificationListener.ScanOutcome.NO_CODE ->
+            getString(R.string.settings_diag_scan_no_code, result.scanned)
+        KeyGuardNotificationListener.ScanOutcome.FOUND ->
+            getString(R.string.settings_diag_scan_found, result.scanned, result.code ?: "")
+        KeyGuardNotificationListener.ScanOutcome.ERROR ->
+            getString(R.string.settings_diag_scan_error, result.detail ?: "")
+    }
+
     private fun scanNow() {
         if (!hasNotificationAccess()) {
             showOtpDisclosure()
@@ -213,13 +251,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 if (!isAdded) return@post
                 refreshDiagnostics()
-                val message = when {
-                    result.code != null ->
-                        getString(R.string.settings_diag_scan_found, result.scanned, result.code)
-                    result.scanned > 0 ->
-                        getString(R.string.settings_diag_scan_none, result.scanned)
-                    else -> getString(R.string.settings_diag_scan_no_listener)
-                }
+                val message = scanMessage(result)
                 AlertDialog.Builder(requireContext())
                     .setTitle(R.string.settings_diag_scan)
                     .setMessage(message)

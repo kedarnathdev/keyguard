@@ -98,4 +98,39 @@ class ClipboardAvailabilityTest {
 
         assertFalse(view.isClipboardEnabled())
     }
+
+    @Test
+    fun thePanelSaysWhyThereIsNoCodeWhenAccessIsOff() {
+        android.provider.Settings.Secure.putString(
+            ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver,
+            "enabled_notification_listeners",
+            ""
+        )
+        ReflectionHelpers.callInstanceMethod<Any>(service, "showClipboardPanel")
+
+        val panel: ClipboardPanelView = ReflectionHelpers.getField(service, "clipboardPanel")
+        assertTrue(
+            "the panel must explain a missing code",
+            panel.getStatusText()?.contains("notification access is off") == true
+        )
+    }
+
+    @Test
+    fun thePanelIsQuietWhenACodeWasFound() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        android.provider.Settings.Secure.putString(
+            context.contentResolver,
+            "enabled_notification_listeners",
+            "com.keyguard.keyboard/com.keyguard.keyboard.keyboard.KeyGuardNotificationListener"
+        )
+        context.getSharedPreferences(SuggestionEngine.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString(KeyGuardNotificationListener.KEY_DIAG_APP, "Messages")
+            .putString(KeyGuardNotificationListener.KEY_DIAG_CODE, "826392")
+            .commit()
+        ReflectionHelpers.callInstanceMethod<Any>(service, "showClipboardPanel")
+
+        val panel: ClipboardPanelView = ReflectionHelpers.getField(service, "clipboardPanel")
+        org.junit.Assert.assertNull("no explanation needed when the code was found", panel.getStatusText())
+    }
 }
