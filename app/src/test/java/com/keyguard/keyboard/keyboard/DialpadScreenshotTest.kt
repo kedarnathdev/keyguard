@@ -73,9 +73,9 @@ class DialpadScreenshotTest {
     fun numberPadWithACodeChip() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val view = build(context, KeyGuardKeyboard.MODE_NUMERIC, password = true)
-        view.setOtpChip("468561", "Messages")
+        view.setOtpChip("902591", "Messages")
         render(722, 1588, 1500, "small-number-chip", view)
-        assertEquals("468561", view.getVisibleOtpChip())
+        assertEquals("902591", view.getVisibleOtpChip())
     }
 
     @Test

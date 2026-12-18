@@ -72,11 +72,21 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
 
         val label = appLabel(sbn.packageName)
-        val text = collectText(notification)
+        // Try each surface the notification exposes, most authoritative first,
+        // and take the first that yields a code. Reading only one of them is
+        // what lost his Jio message: a messaging notification can carry the
+        // visible text in one field and a conversation list in another, and the
+        // list is not always newest-last.
+        val surfaces = textSurfaces(notification)
+        val text = surfaces.firstOrNull()
         // Android can hand a listener a stand-in line instead of the text. Say
         // so, or a hidden code looks exactly like a code we failed to find.
         val redacted = redactionLine()?.let { text?.contains(it) == true } ?: false
-        val code = text?.let { OtpDetector.extract(it) }
+        var code: String? = null
+        for (surface in surfaces) {
+            code = OtpDetector.extract(surface)
+            if (code != null) break
+        }
         countSeen()
         // Record what was seen and what was made of it before acting on it, so
         // Settings can show it even when nothing came of it.
@@ -138,30 +148,35 @@ class KeyGuardNotificationListener : NotificationListenerService() {
         }
     }
 
-    /** Every piece of text a notification exposes, newest part first. */
-    private fun collectText(notification: Notification): String? {
-        val extras = notification.extras ?: return null
-        val parts = ArrayList<String>(6)
-        extras.getCharSequence(Notification.EXTRA_TITLE)?.let { parts.add(it.toString()) }
+    /**
+     * Every text surface a notification exposes, most authoritative first.
+     *
+     * The first entry is what the person actually sees, which is where a code
+     * is. The conversation list comes later and is only consulted when the
+     * visible text has no code in it, so an older code in the thread cannot
+     * beat the one that just arrived.
+     */
+    internal fun textSurfaces(notification: Notification): List<String> {
+        val extras = notification.extras ?: return emptyList()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+        val out = ArrayList<String>(6)
 
-        // A messaging app can put the conversation in a message list. Read only
-        // its newest message: the list is the whole thread, and a code from an
-        // earlier message would arrive looking as fresh as this notification.
-        // Mixing the old lines in with the new text is how a stale code can be
-        // picked over the one that just arrived.
-        val newest = newestMessage(extras)
-        if (newest != null) {
-            parts.add(newest)
-        } else {
-            extras.getCharSequence(Notification.EXTRA_TEXT)?.let { parts.add(it.toString()) }
-            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { parts.add(it.toString()) }
-            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.let { parts.add(it.toString()) }
-            extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.let { parts.add(it.toString()) }
-            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-                ?.forEach { parts.add(it.toString()) }
+        fun add(body: CharSequence?) {
+            val bodyText = body?.toString()?.trim().orEmpty()
+            if (bodyText.isEmpty()) return
+            val joined = if (title.isNullOrEmpty()) bodyText else "$title $bodyText"
+            val capped = joined.take(MAX_TEXT_CHARS)
+            if (out.none { it == capped }) out.add(capped)
         }
-        if (parts.isEmpty()) return null
-        return parts.joinToString(" ").take(MAX_TEXT_CHARS)
+
+        add(extras.getCharSequence(Notification.EXTRA_TEXT))
+        add(extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        add(extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        add(extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT))
+        add(newestMessage(extras))
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { add(it) }
+        if (out.isEmpty() && !title.isNullOrEmpty()) out.add(title)
+        return out
     }
 
     /** The newest entry of a messaging-style notification's message list. */

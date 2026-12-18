@@ -80,9 +80,11 @@ class OtpDetectorTest {
     @Test
     fun aHyphenatedKeywordStillCounts() {
         assertEquals("554433", OtpDetector.extract("554433 is your one-time pass-word"))
-        // "pass word" split by a space is not the keyword, and a message with
-        // no code wording at all is left alone on purpose.
-        assertNull(OtpDetector.extract("Use 554433 to sign in, it is your pass word"))
+        // "pass word" split by a space is the same phrase, and a carrier that
+        // writes it that way is still talking about a password. A message with
+        // no code wording at all is left alone, which is the rule that matters.
+        assertEquals("554433", OtpDetector.extract("Use 554433 to sign in, it is your pass word"))
+        assertNull(OtpDetector.extract("Use 554433 to sign in"))
     }
 
     @Test
@@ -93,6 +95,38 @@ class OtpDetectorTest {
             "on www.jio.com. Please enter the OTP to proceed. @www.jio.com #921613"
         assertEquals("921613", OtpDetector.extract(body))
         assertEquals("921613", OtpDetector.extract("JX-JIONET-S $body"))
+    }
+
+    @Test
+    fun hisJioMessageWithTheHyphenatedPhrase() {
+        // The message that got through the listener and was thrown away: the
+        // code leads, the phrase is hyphenated, and the code repeats as a
+        // hashtag at the end.
+        val body = "902591 is your One time pass-word (OTP) to sign-in to your account " +
+            "on www.jio.com. Please enter the OTP to proceed. @www.jio.com #902591"
+        assertEquals("902591", OtpDetector.extract(body))
+        assertEquals("902591", OtpDetector.extract("JK-JIONET-S $body"))
+    }
+
+    @Test
+    fun theHyphenatedSpellingsOfThePhraseCount() {
+        assertEquals("482913", OtpDetector.extract("Your one-time pass-word is 482913"))
+        assertEquals("482913", OtpDetector.extract("Your one time password is 482913"))
+        assertEquals("482913", OtpDetector.extract("Your pass word is 482913"))
+        assertEquals("553311", OtpDetector.extract("Use pass code 553311 to sign in"))
+        assertEquals("553311", OtpDetector.extract("Use your verification-code 553311"))
+    }
+
+    @Test
+    fun anExplicitHashtagCodeWinsOverAnotherNumber() {
+        assertEquals("445566", OtpDetector.extract("Enter 112233 or use #445566 to continue"))
+    }
+
+    @Test
+    fun aNumberWithNoCodeWordingIsNotACode() {
+        assertNull(OtpDetector.extract("Your order 4821 has shipped"))
+        assertNull(OtpDetector.extract("Rs 4500 debited from your account"))
+        assertNull(OtpDetector.extract("Meeting at 1030 tomorrow"))
     }
 
     @Test

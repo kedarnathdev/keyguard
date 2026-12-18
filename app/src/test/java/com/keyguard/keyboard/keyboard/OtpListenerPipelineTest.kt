@@ -162,6 +162,44 @@ class OtpListenerPipelineTest {
     }
 
     @Test
+    fun theVisibleTextIsReadEvenWhenAMessageListIsPresent() {
+        // His Jio message: the code is in the text the person sees, and the
+        // conversation list holds an older message that has no code. Reading
+        // only the list lost the code on his phone.
+        val notification = Notification().apply {
+            extras.putCharSequence(Notification.EXTRA_TITLE, "JK-JIONET-S")
+            extras.putCharSequence(Notification.EXTRA_TEXT, jioText)
+            val messages = arrayOf<android.os.Parcelable>(
+                android.os.Bundle().apply {
+                    putCharSequence("text", jioText)
+                    putLong("time", 2000L)
+                },
+                android.os.Bundle().apply {
+                    putCharSequence("text", "Your Jio recharge was successful")
+                    putLong("time", 1000L)
+                }
+            )
+            extras.putParcelableArray(Notification.EXTRA_MESSAGES, messages)
+        }
+        val sbn = StatusBarNotification(
+            "com.google.android.apps.messaging",
+            "com.google.android.apps.messaging",
+            1,
+            null,
+            1000,
+            1000,
+            0,
+            notification,
+            android.os.Process.myUserHandle(),
+            System.currentTimeMillis()
+        )
+
+        listener.handle(sbn)
+
+        assertEquals("921613", OtpInbox.peek()?.value)
+    }
+
+    @Test
     fun aDismissedCodeIsNotBroughtBackByTheSameNotification() {
         listener.handle(notification(jioText))
         OtpInbox.clear()

@@ -14,10 +14,18 @@ package com.keyguard.keyboard.keyboard
  */
 object OtpDetector {
 
-    /** Words that mark a message as being about a code. */
+    /**
+     * Words that mark a message as being about a code.
+     *
+     * Banks and carriers write the phrase in pieces: "One time pass-word",
+     * "one-time password", "pass word", "verification-code". A plain match for
+     * "password" or "code" misses the hyphenated forms, so every phrase here
+     * tolerates a space, a hyphen or nothing between its words.
+     */
     private val KEYWORD = Regex(
-        "(?i)\\b(otp|o\\.?t\\.?p|code|verification|verify|passcode|one[\\s-]?time|2fa|two[\\s-]?factor|" +
-            "security\\s+code|login\\s+code|confirmation\\s+code|auth)\\b"
+        "(?i)\\b(otp|o\\.?t\\.?p|code|verify|verification|pass[\\s-]?code|pass[\\s-]?word|" +
+            "one[\\s-]?time|2fa|two[\\s-]?factor|security[\\s-]?code|login[\\s-]?code|" +
+            "confirmation[\\s-]?code|auth)\\b"
     )
 
     /**
@@ -26,11 +34,19 @@ object OtpDetector {
      * code and must not take over the strip.
      */
     private val STRONG_KEYWORD = Regex(
-        "(?i)\\b(otp|o\\.?t\\.?p|verification|verify|passcode|one[\\s-]?time|2fa|two[\\s-]?factor|" +
-            "security\\s+code|login\\s+code|confirmation\\s+code|auth)\\b"
+        "(?i)\\b(otp|o\\.?t\\.?p|verify|verification|pass[\\s-]?code|pass[\\s-]?word|" +
+            "one[\\s-]?time|2fa|two[\\s-]?factor|security[\\s-]?code|login[\\s-]?code|" +
+            "confirmation[\\s-]?code|auth)\\b"
     )
 
     private val DIGITS = Regex("(?<![\\d])(\\d{4,8})(?![\\d])")
+
+    /**
+     * A code written as a hashtag, "#902591". His carrier repeats the code that
+     * way at the end of the message, and it is the most deliberate marker in
+     * the text, so it wins over everything else when it is there.
+     */
+    private val HASHTAG_CODE = Regex("(?<![\\w#])#(\\d{4,8})(?![\\d])")
 
     /** A code split by a space or a dash, as banks like to send them: "837 221". */
     private val SPLIT_DIGITS = Regex("(?<![\\d])(\\d{3})[\\s-](\\d{3})(?![\\d])")
@@ -54,6 +70,11 @@ object OtpDetector {
     fun extract(text: String?): String? {
         if (text.isNullOrBlank()) return null
         val normalized = text.replace('\u00A0', ' ').replace("\n", " ")
+
+        // An explicit hashtag form of the code is the most reliable marker in
+        // the message: it is written that way on purpose, by the sender, for
+        // this exact purpose.
+        HASHTAG_CODE.find(normalized)?.let { return it.groupValues[1] }
         val keyword = KEYWORD.find(normalized) ?: return null
         val keywordAt = keyword.range.first
 
