@@ -125,6 +125,7 @@ class KeyGuardInputMethodService : InputMethodService() {
                 keyboardView?.setOtpChip(null)
                 refreshStripChips()
             }
+            view.onStatusTapped = { openSettings() }
             view.onClipChipTapped = { text -> onClipChipTapped(text) }
             view.onClipChipDismissed = {
                 pendingClipChip = null
@@ -384,6 +385,10 @@ class KeyGuardInputMethodService : InputMethodService() {
         // A copied clip is different: it can hold a password or a private
         // message, so it stays out of sensitive fields entirely.
         view.setRecentClipChip(if (code == null && !isPasswordField) pendingClipChip else null)
+        // With no chip to show, the strip says why, in the space the chip would
+        // have used. A screenshot of the keyboard then answers the question
+        // without anyone opening Settings.
+        view.setStatusLine(if (code == null && pendingClipChip == null) codeStatusLineShort() else null)
         if (code == null && pendingClipChip == null) updateSuggestions()
     }
 
@@ -411,8 +416,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         // Already holding a fresh code: nothing to look for.
         if (OtpInbox.peek() != null) return
         Thread {
-            val result = KeyGuardNotificationListener.scanActiveNow(this)
-            if (result.code != null) mainHandler.post { refreshStripChips() }
+            KeyGuardNotificationListener.scanActiveNow(this)
+            // Refresh either way: with a code it becomes a chip, without one
+            // the strip's explanation changes from "not connected" to what the
+            // scan actually found.
+            mainHandler.post { refreshStripChips() }
         }.start()
     }
 
@@ -482,6 +490,32 @@ class KeyGuardInputMethodService : InputMethodService() {
      * missing chip explains itself without anyone opening Settings. Null when a
      * code was found, so the panel stays quiet when the feature works.
      */
+    /**
+     * The same explanation as [codeStatusLine], short enough for the strip.
+     *
+     * Nothing is said while notification access is off: the person never asked
+     * for codes, and a line about them would just be noise in the strip.
+     */
+    private fun codeStatusLineShort(): String? {
+        if (!KeyGuardNotificationListener.hasNotificationAccess(this)) return null
+        val prefs = getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
+        val app = prefs.getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
+        val code = prefs.getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
+        val redacted = prefs.getBoolean(KeyGuardNotificationListener.KEY_DIAG_REDACTED, false)
+        if (app == null) {
+            return if (KeyGuardNotificationListener.connected) {
+                getString(R.string.codes_strip_nothing_seen)
+            } else {
+                getString(R.string.codes_strip_not_connected)
+            }
+        }
+        return when {
+            redacted -> getString(R.string.codes_strip_redacted)
+            code.isNullOrEmpty() -> getString(R.string.codes_strip_no_code, app)
+            else -> null
+        }
+    }
+
     private fun codeStatusLine(): String? {
         if (!KeyGuardNotificationListener.hasNotificationAccess(this)) {
             return getString(R.string.codes_status_no_access)
@@ -523,16 +557,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     private val clipboardPanelListener = object : ClipboardPanelView.Listener {
         override fun onOpenDiagnostics() {
-            // The panel is a keyboard window, so KeyGuard's own settings have to
-            // be started as a new task.
-            try {
-                startActivity(
-                    android.content.Intent(this@KeyGuardInputMethodService, MainActivity::class.java)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "could not open KeyGuard settings", e)
-            }
+            openSettings()
         }
 
         override fun onPaste(text: String) {

@@ -67,6 +67,32 @@ class DialpadScreenshotTest {
         )
     }
 
+    /**
+     * The number pad with the strip's explanation in it. Every OTP screen is a
+     * numeric field, so this is the one screen a code chip has to work on, and
+     * it is also where the "why there is no chip" line has to fit.
+     */
+    @Test
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun numberPadWithTheStripExplanation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = build(context, KeyGuardKeyboard.MODE_NUMERIC, password = true)
+        view.setStatusLine("Listener not connected \u00b7 tap")
+        render(722, 1588, 1500, "small-number-status", view)
+        assertEquals("Listener not connected \u00b7 tap", view.getStatusLine())
+    }
+
+    /** And a code chip in the same place, to prove the pad strip draws it. */
+    @Test
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun numberPadWithACodeChip() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = build(context, KeyGuardKeyboard.MODE_NUMERIC, password = true)
+        view.setOtpChip("468561", "Messages")
+        render(722, 1588, 1500, "small-number-chip", view)
+        assertEquals("468561", view.getVisibleOtpChip())
+    }
+
     @Test
     @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
     fun dialpadSmall() {
