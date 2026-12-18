@@ -97,7 +97,7 @@
         <Preference
             android:key="diag_last"
             android:title="@string/settings_diag_last"
-            android:summary="@string/settings_diag_last_none"
+            android:summary="@string/settings_diag_last_empty"
             app:iconSpaceReserved="false" />
 
 

@@ -52,12 +52,13 @@
     <string name="otp_sms_disclosure_body">A one-time code arrives as a text message. Reading the message itself is more reliable than reading the notification: each app renders its notifications its own way, and Android can withhold their text from a keyboard. KeyGuard looks only for a code, keeps only that code in memory for five minutes, and never stores the message or sends it anywhere. On Android 13 and newer a sideloaded app also needs Allow restricted settings in App info before this grant will take.</string>
     <string name="settings_otp_state_sms">On. Reads codes from your text messages.</string>
     <string name="settings_diagnostics">Diagnostics</string>
-    <string name="settings_diag_last">Last notification seen</string>
-    <string name="settings_diag_last_none">Nothing yet. %1$d notifications looked at since install.</string>
+    <string name="settings_diag_last">Last message seen</string>
+    <string name="settings_diag_last_empty">Nothing yet.</string>
+    <string name="settings_diag_last_none">Nothing yet. %1$d messages looked at since install.</string>
     <string name="settings_diag_last_code">%1$s, code found: %2$s</string>
     <string name="settings_diag_last_no_code">%1$s, no code found in it</string>
     <string name="settings_diag_clear">Clear diagnostics</string>
-    <string name="settings_diag_clear_summary">Removes the stored excerpt of the last notification</string>
+    <string name="settings_diag_clear_summary">Removes the stored excerpt of the last message</string>
     <string name="settings_diag_cleared">Diagnostics cleared</string>
     <string name="otp_copy_note">The code is also put on the clipboard so you can paste it anywhere. It is kept out of the keyboard\'s clipboard history.</string>
     <string name="settings_privacy">Privacy</string>
