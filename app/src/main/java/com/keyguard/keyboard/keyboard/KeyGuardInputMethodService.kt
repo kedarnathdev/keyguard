@@ -501,7 +501,14 @@ class KeyGuardInputMethodService : InputMethodService() {
                 // Some OEM builds refuse writes from an IME; the paste below
                 // is what the person asked for either way.
             }
-            commitText(ic, text)
+            // A copied one-time code goes in the same way a tapped chip does.
+            // The code is on the clipboard too, and pasting it whole would hit
+            // the same one-character box that made the chip fail.
+            if (OtpExtractor.looksLikeCode(text)) {
+                typeCode(text)
+            } else {
+                commitText(ic, text)
+            }
             hideClipboardPanel()
         }
 
