@@ -652,11 +652,109 @@ class KeyGuardInputMethodService : InputMethodService() {
             commitText(ic, code)
             return
         }
-        val token = ++codeEntryToken
-        var boxes = false
-        var index = 0
+        CodeTyper(code, ++codeEntryToken).start()
+    }
 
-        fun finishInOneGo(connection: InputConnection) {
+    /**
+     * Types a code into the field one character at a time.
+     *
+     * A code box is very often a row of boxes, each holding one character and
+     * moving the focus on by itself. A code committed whole lands in the first
+     * box and the rest is discarded by that box's own length limit.
+     *
+     * Three things matter, and the third is what dropped his last digit:
+     *
+     * 1. The next character is sent only after the field has handed over to the
+     *    next box, which is detected as a new editor starting. A fixed delay
+     *    races the form.
+     * 2. The input connection is re-read for every character, because a row of
+     *    boxes replaces it as the focus moves.
+     * 3. Every character is checked to have actually landed, and retyped once
+     *    if it did not. The last box settles focus more slowly than the ones in
+     *    the middle, so its character can arrive while the box is still taking
+     *    focus and be silently dropped. That check only runs in a row of boxes,
+     *    where each box holds one character and a repeat is harmless; a plain
+     *    field is never retyped into, so nothing can be duplicated there.
+     */
+    private inner class CodeTyper(private val code: String, private val token: Int) {
+
+        private var index = 0
+        private var boxes = false
+
+        fun start() {
+            send(retriesLeft = 1)
+        }
+
+        private fun send(retriesLeft: Int) {
+            if (token != codeEntryToken) return
+            val connection = currentInputConnection ?: return
+            if (index >= code.length) return
+
+            val character = code[index].toString()
+            val starts = fieldStarts
+            commitTypedCharacter(connection, character)
+
+            val settle = if (index == code.length - 1) CODE_LAST_SETTLE_MS else CODE_SETTLE_MS
+            mainHandler.postDelayed({ verify(character, starts, retriesLeft) }, settle)
+        }
+
+        private fun verify(character: String, starts: Int, retriesLeft: Int) {
+            if (token != codeEntryToken) return
+            if (!boxes) {
+                advance(starts)
+                return
+            }
+            // The box handing over is proof it took the character: a one
+            // character box only moves the focus on once it is full. Without
+            // this, the next box looks empty and every character would be
+            // retyped into it, which is how "2404" came out as "2440".
+            if (fieldStarts != starts) {
+                advance(starts)
+                return
+            }
+            val connection = currentInputConnection
+            if (connection != null && landed(connection, character)) {
+                advance(starts)
+                return
+            }
+            if (retriesLeft > 0) {
+                mainHandler.postDelayed({ send(retriesLeft - 1) }, CODE_RETRY_SETTLE_MS)
+            } else {
+                advance(starts)
+            }
+        }
+
+        /** True when the focused box now holds [character]. */
+        private fun landed(connection: InputConnection, character: String): Boolean = try {
+            connection.getTextBeforeCursor(1, 0)?.toString() == character
+        } catch (e: Exception) {
+            true
+        }
+
+        private fun advance(starts: Int) {
+            index++
+            if (index >= code.length) return
+            awaitHandover(starts, android.os.SystemClock.uptimeMillis())
+        }
+
+        private fun awaitHandover(starts: Int, since: Long) {
+            if (token != codeEntryToken) return
+            if (fieldStarts != starts) {
+                boxes = true
+                val frame = if (index == code.length - 1) CODE_LAST_SETTLE_MS else CODE_ENTRY_FRAME_MS
+                mainHandler.postDelayed({ send(retriesLeft = 1) }, frame)
+                return
+            }
+            if (android.os.SystemClock.uptimeMillis() - since < CODE_BOX_HANDOFF_MS) {
+                mainHandler.postDelayed({ awaitHandover(starts, since) }, CODE_ENTRY_POLL_MS)
+                return
+            }
+            // No handover after the first character: one field, fill it now.
+            fillRemainder()
+        }
+
+        private fun fillRemainder() {
+            val connection = currentInputConnection ?: return
             val tail = code.substring(index)
             index = code.length
             if (code.all { it.isDigit() }) {
@@ -667,46 +765,6 @@ class KeyGuardInputMethodService : InputMethodService() {
                 commitText(connection, tail)
             }
         }
-
-        // Declared as variables so the two can call each other: a field that
-        // hands over needs the poller to continue, and the poller needs the next
-        // character to be sent.
-        lateinit var step: () -> Unit
-        lateinit var waitForHandover: (Int, Long) -> Unit
-
-        waitForHandover = { starts, since ->
-            if (token == codeEntryToken) {
-                if (fieldStarts != starts) {
-                    boxes = true
-                    mainHandler.postDelayed({ step() }, CODE_ENTRY_FRAME_MS)
-                } else if (android.os.SystemClock.uptimeMillis() - since < CODE_BOX_HANDOFF_MS) {
-                    mainHandler.postDelayed({ waitForHandover(starts, since) }, CODE_ENTRY_POLL_MS)
-                } else {
-                    // No handover after the first character: one field, fill it now.
-                    currentInputConnection?.let { finishInOneGo(it) }
-                }
-            }
-        }
-
-        step = {
-            if (token == codeEntryToken) {
-                val connection = currentInputConnection
-                if (connection != null && index < code.length) {
-                    val starts = fieldStarts
-                    commitTypedCharacter(connection, code[index].toString())
-                    index++
-                    if (index < code.length) {
-                        if (boxes) {
-                            mainHandler.postDelayed({ step() }, CODE_ENTRY_FRAME_MS)
-                        } else {
-                            waitForHandover(starts, android.os.SystemClock.uptimeMillis())
-                        }
-                    }
-                }
-            }
-        }
-
-        step()
     }
 
     private fun commitTypedCharacter(connection: InputConnection, text: String) {
@@ -883,6 +941,15 @@ class KeyGuardInputMethodService : InputMethodService() {
 
         /** A frame for the next box's view before its first character. */
         private const val CODE_ENTRY_FRAME_MS = 32L
+
+        /** How long to wait before checking that a character actually landed. */
+        private const val CODE_SETTLE_MS = 24L
+
+        /** The last box settles focus more slowly than the ones in the middle. */
+        private const val CODE_LAST_SETTLE_MS = 96L
+
+        /** Before retyping a character that did not land. */
+        private const val CODE_RETRY_SETTLE_MS = 120L
 
         private const val TAG = "KeyGuardIME"
         private val WORD_BREAK_CHARS = charArrayOf(',', '.', '!', '?', ';', ':')
