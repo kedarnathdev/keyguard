@@ -383,7 +383,10 @@ class KeyGuardInputMethodService : InputMethodService() {
 
         // A copied clip is different: it can hold a password or a private
         // message, so it stays out of sensitive fields entirely.
-        view.setRecentClipChip(if (code == null && !isPasswordField) pendingClipChip else null)
+        // The copied-text chip can hold a password, so it stays out of any field
+        // that asks not to be learned from; the clipboard button itself only
+        // hides in a real password field.
+        view.setRecentClipChip(if (code == null && !mustNotSuggest) pendingClipChip else null)
         if (code == null && pendingClipChip == null) updateSuggestions()
     }
 
@@ -420,7 +423,7 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
 
     private fun isOtpDetectionEnabled(): Boolean =
-        KeyGuardNotificationListener.hasNotificationAccess(this)
+        KeyGuardNotificationListener.hasNotificationAccess(this) || SmsReceiver.hasSmsAccess(this)
 
     /** Tapping the code chip types it, and the code is then gone. */
     private fun onOtpChipTapped(code: String) {

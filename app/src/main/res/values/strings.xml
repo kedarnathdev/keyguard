@@ -46,6 +46,12 @@
     <string name="settings_learn_new_words_summary">Adds the words you type to your own dictionary, on this device only</string>
     <string name="settings_text_input">Text Input</string>
     <string name="otp_listener_label">KeyGuard one-time codes</string>
+    <string name="settings_otp_sms">Read codes from SMS</string>
+    <string name="settings_otp_sms_allowed">Allowed. Incoming text messages are read to find a code.</string>
+    <string name="settings_otp_sms_needed">Not allowed. Tap to allow, so a code is read from the message itself.</string>
+    <string name="otp_sms_disclosure_title">Why KeyGuard asks to read your messages</string>
+    <string name="otp_sms_disclosure_body">A one-time code arrives as a text message. Reading the message itself is more reliable than reading the notification: each app renders its notifications its own way, and Android can withhold their text from a keyboard. KeyGuard looks only for a code, keeps only that code in memory for five minutes, and never stores the message or sends it anywhere. On Android 13 and newer a sideloaded app also needs Allow restricted settings in App info before this grant will take.</string>
+    <string name="settings_otp_state_sms">On. Reads codes from your text messages.</string>
     <string name="settings_otp_detection">Codes from notifications</string>
     <string name="settings_otp_off">Off. Tap to allow notification access, which is the only switch for this.</string>
     <string name="settings_otp_state_connecting">On. Waiting for the system to connect the notification listener.</string>

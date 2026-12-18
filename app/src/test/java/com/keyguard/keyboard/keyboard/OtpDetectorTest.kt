@@ -24,7 +24,9 @@ class OtpDetectorTest {
 
     @Test
     fun aCodeInTheMiddle() {
-        assertEquals("837221", OtpDetector.extract("G-837221 is your Google verification code"))
+        // Google's code is the whole token: typing only the digits fails, so
+        // the letters stay part of what is offered.
+        assertEquals("G-837221", OtpDetector.extract("G-837221 is your Google verification code"))
     }
 
     @Test
@@ -119,7 +121,18 @@ class OtpDetectorTest {
 
     @Test
     fun anExplicitHashtagCodeWinsOverAnotherNumber() {
-        assertEquals("445566", OtpDetector.extract("Enter 112233 or use #445566 to continue"))
+        assertEquals(
+            "445566",
+            OtpDetector.extract("Your OTP: enter 112233, or use #445566 to continue")
+        )
+    }
+
+    @Test
+    fun aHashtagNumberAloneIsNotACode() {
+        // An order confirmation writes a hashtag too. A hashtag only counts
+        // when the message is talking about a code.
+        assertNull(OtpDetector.extract("Your order #4821 is on the way"))
+        assertNull(OtpDetector.extract("Ticket #778899 confirmed for tonight"))
     }
 
     @Test

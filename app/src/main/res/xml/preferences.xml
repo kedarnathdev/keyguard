@@ -81,6 +81,12 @@
             app:iconSpaceReserved="false" />
 
         <Preference
+            android:key="otp_sms_access"
+            android:title="@string/settings_otp_sms"
+            android:summary="@string/settings_otp_sms_needed"
+            app:iconSpaceReserved="false" />
+
+        <Preference
             android:key="otp_detection"
             android:title="@string/settings_otp_detection"
             android:summary="@string/settings_otp_off"

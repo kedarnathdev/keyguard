@@ -9,8 +9,13 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.keyguard.keyboard.keyboard.KeyGuardNotificationListener
+import com.keyguard.keyboard.keyboard.SmsReceiver
 
 class SettingsFragment : PreferenceFragmentCompat() {
+
+    private companion object {
+        const val REQUEST_SMS_PERMISSION = 4001
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         // Read and write the same preference file the keyboard reads. Without
@@ -47,6 +52,15 @@ class SettingsFragment : PreferenceFragmentCompat() {
         // ours as well, off by default: granting access without also flipping
         // that switch left the listener returning at its first line for every
         // notification while the system screen showed access allowed.
+        findPreference<Preference>("otp_sms_access")?.setOnPreferenceClickListener {
+            if (hasSmsAccess()) {
+                showSmsAlreadyAllowed()
+            } else {
+                showSmsDisclosure()
+            }
+            true
+        }
+
         findPreference<Preference>("otp_detection")?.setOnPreferenceClickListener {
             showOtpDisclosure()
             true
@@ -201,6 +215,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         if (hasNotificationAccess()) {
             KeyGuardNotificationListener.requestRebind(requireContext())
         }
+        updateOtpSmsSummary()
         updateOtpSummary()
         refreshDiagnostics()
     }
@@ -211,9 +226,58 @@ class SettingsFragment : PreferenceFragmentCompat() {
      * This is the only place it lives. The keyboard stays clean: it shows the
      * code when there is one and nothing at all when there is not.
      */
+    private fun hasSmsAccess(): Boolean = SmsReceiver.hasSmsAccess(requireContext())
+
+    private fun updateOtpSmsSummary() {
+        findPreference<Preference>("otp_sms_access")?.summary = if (hasSmsAccess()) {
+            getString(R.string.settings_otp_sms_allowed)
+        } else {
+            getString(R.string.settings_otp_sms_needed)
+        }
+    }
+
+    private fun showSmsAlreadyAllowed() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.settings_otp_sms)
+            .setMessage(R.string.settings_otp_sms_allowed)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    /**
+     * Ask for RECEIVE_SMS, which is the whole permission this needs. Nothing
+     * else is requested and nothing else is read.
+     */
+    private fun showSmsDisclosure() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.otp_sms_disclosure_title)
+            .setMessage(R.string.otp_sms_disclosure_body)
+            .setPositiveButton(R.string.settings_otp_sms) { _, _ ->
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.RECEIVE_SMS),
+                    REQUEST_SMS_PERMISSION
+                )
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_SMS_PERMISSION) {
+            updateOtpSmsSummary()
+            updateOtpSummary()
+        }
+    }
+
     private fun updateOtpSummary() {
         val row = findPreference<Preference>("otp_detection") ?: return
         row.summary = when {
+            hasSmsAccess() -> getString(R.string.settings_otp_state_sms)
             !hasNotificationAccess() -> getString(R.string.settings_otp_off)
             !KeyGuardNotificationListener.connected ->
                 getString(R.string.settings_otp_state_connecting)

@@ -67,6 +67,17 @@ class DialpadScreenshotTest {
         )
     }
 
+    /** The ZEE5 code, four digits, on the pad that the zee5 screen brings up. */
+    @Test
+    @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
+    fun numberPadWithTheFourDigitCode() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = build(context, KeyGuardKeyboard.MODE_NUMERIC, password = true)
+        view.setOtpChip("5675", "Messages")
+        render(722, 1588, 1500, "small-number-chip-5675", view)
+        assertEquals("5675", view.getVisibleOtpChip())
+    }
+
     /** And a code chip in the same place, to prove the pad strip draws it. */
     @Test
     @Config(qualifiers = "w361dp-h794dp-night-xhdpi")

@@ -5,6 +5,11 @@
     <!-- PRIVACY FIRST: No internet, no network permissions -->
     <!-- No VIBRATE permission needed - we use HapticFeedbackConstants -->
 
+        <!-- Reading the code out of the message itself, rather than out of a
+         notification the messaging app chose how to render. A runtime grant,
+         and the only permission this feature needs. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+
     <application
         android:name=".KeyGuardApplication"
         android:allowBackup="false"
@@ -51,6 +56,16 @@
                 android:name="android.service.notification.default_filter_types"
                 android:value="conversations|alerting|silent|ongoing" />
         </service>
+
+        <!-- The primary route for one-time codes: the text message itself. -->
+        <receiver
+            android:name=".keyboard.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Input Method Service -->
         <service
