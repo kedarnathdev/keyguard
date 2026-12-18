@@ -47,8 +47,12 @@
     <string name="settings_text_input">Text Input</string>
     <string name="otp_listener_label">KeyGuard one-time codes</string>
     <string name="settings_otp_detection">Codes from notifications</string>
-    <string name="settings_otp_on">On. A code that arrives in a notification is copied and shown above the keys.</string>
     <string name="settings_otp_off">Off. Tap to allow notification access, which is the only switch for this.</string>
+    <string name="settings_otp_state_connecting">On. Waiting for the system to connect the notification listener.</string>
+    <string name="settings_otp_state_nothing_read">On. No notification read yet.</string>
+    <string name="settings_otp_state_no_code">On. Read %1$d notifications, no code in them.</string>
+    <string name="settings_otp_state_redacted">On. Android hid the text of the last notification.</string>
+    <string name="settings_otp_state_working">On. Reads one-time codes from notifications.</string>
     <string name="settings_otp_access">Notification access</string>
     <string name="otp_disclosure_title">What notification access lets KeyGuard see</string>
     <string name="otp_disclosure_body">With notification access, KeyGuard reads the text of notifications that arrive while the phone is on, to find a one-time code. It looks only for a code, keeps only that code, holds it in memory for five minutes, and never stores it or sends it anywhere. Nothing else it reads is saved. Messages that are not codes are ignored, and no notification content is written to the clipboard history.
@@ -86,15 +90,6 @@ It is a broad grant: notification access lets a listener read every notification
     <string name="settings_diag_clear">Clear diagnostics</string>
     <string name="settings_diag_clear_summary">Removes the stored excerpt of the last notification</string>
     <string name="settings_diag_cleared">Diagnostics cleared</string>
-    <string name="codes_strip_not_connected">Listener not connected · tap</string>
-    <string name="codes_strip_nothing_seen">No code read yet · tap</string>
-    <string name="codes_strip_redacted">Android hid the text · tap</string>
-    <string name="codes_strip_no_code">No code in that message · tap</string>
-    <string name="codes_status_no_access">Codes: notification access is off. Tap to open Settings.</string>
-    <string name="codes_status_not_connected">Codes: on, but the notification listener is not connected. Tap for details.</string>
-    <string name="codes_status_nothing_seen">Codes: on, no notification read yet. Tap for details.</string>
-    <string name="codes_status_redacted">Codes: on, Android hid the last notification\'s text from %1$s. Tap for details.</string>
-    <string name="codes_status_no_code">Codes: on, the last notification from %1$s held no code. Tap for details.</string>
     <string name="otp_copy_note">The code is also put on the clipboard so you can paste it anywhere. It is kept out of the keyboard\'s clipboard history.</string>
     <string name="settings_privacy">Privacy</string>
     

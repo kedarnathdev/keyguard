@@ -92,6 +92,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
     }
 
     private fun refreshDiagnostics() {
+        updateOtpSummary()
         val context = requireContext()
         val granted = KeyGuardNotificationListener.hasNotificationAccess(context)
         findPreference<Preference>("diag_access")?.summary = if (granted) {
@@ -204,11 +205,30 @@ class SettingsFragment : PreferenceFragmentCompat() {
         refreshDiagnostics()
     }
 
+    /**
+     * The state of the code reader, in plain words, on the row itself.
+     *
+     * This is the only place it lives. The keyboard stays clean: it shows the
+     * code when there is one and nothing at all when there is not.
+     */
     private fun updateOtpSummary() {
-        findPreference<Preference>("otp_detection")?.summary = if (hasNotificationAccess()) {
-            getString(R.string.settings_otp_on)
-        } else {
-            getString(R.string.settings_otp_off)
+        val row = findPreference<Preference>("otp_detection") ?: return
+        row.summary = when {
+            !hasNotificationAccess() -> getString(R.string.settings_otp_off)
+            !KeyGuardNotificationListener.connected ->
+                getString(R.string.settings_otp_state_connecting)
+            else -> {
+                val app = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_APP, null)
+                val code = prefs().getString(KeyGuardNotificationListener.KEY_DIAG_CODE, null)
+                val redacted = prefs().getBoolean(KeyGuardNotificationListener.KEY_DIAG_REDACTED, false)
+                val seen = prefs().getInt(KeyGuardNotificationListener.KEY_DIAG_SEEN, 0)
+                when {
+                    redacted -> getString(R.string.settings_otp_state_redacted)
+                    app == null -> getString(R.string.settings_otp_state_nothing_read)
+                    code.isNullOrEmpty() -> getString(R.string.settings_otp_state_no_code, seen)
+                    else -> getString(R.string.settings_otp_state_working)
+                }
+            }
         }
     }
 

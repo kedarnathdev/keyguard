@@ -31,8 +31,8 @@ android {
         applicationId = "com.keyguard.keyboard"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "1.8.4"
+        versionCode = 17
+        versionName = "1.8.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

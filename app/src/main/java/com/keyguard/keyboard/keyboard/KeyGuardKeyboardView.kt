@@ -233,7 +233,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         const val KEY_GAP_DP = 4.6f
         const val KEY_CORNER_DP = 5f
         const val STRIP_CENTER_DP = 21.5f
-        const val STATUS_TEXT_DP = 11.5f
 
         const val LETTER_TEXT_DP = 25f
         const val DIGIT_TEXT_DP = 22f
@@ -491,23 +490,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     fun getVisibleSuggestions(): List<String> = currentSuggestions
 
     /** Offer a one-time code in the strip. */
-    /**
-     * A short line drawn in the strip where the code chip would be, saying why
-     * there is no chip. Null when there is nothing to explain.
-     */
-    private var statusLine: String? = null
-
-    /** Called when the status line is tapped. */
-    var onStatusTapped: (() -> Unit)? = null
-
-    fun setStatusLine(text: String?) {
-        if (statusLine == text) return
-        statusLine = text
-        invalidate()
-    }
-
-    fun getStatusLine(): String? = statusLine
-
     fun setOtpChip(code: String?, source: String? = null) {
         if (otpChipCode == code && otpChipSource == source) return
         otpChipCode = code
@@ -761,24 +743,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         }
         if (currentSuggestions.isNotEmpty()) {
             drawSuggestions(canvas)
-            return
-        }
-
-        // With a status line showing, the icons move to the edges exactly as
-        // they do for a chip, so the line gets the middle of the strip to
-        // itself instead of being drawn underneath the clipboard button.
-        val line = statusLine
-        if (line != null) {
-            drawChipToolbarIcons(canvas)
-            val (left, right) = chipRegion()
-            val region = (right - left).coerceAtLeast(0f)
-            suggestionPaint.textAlign = Paint.Align.CENTER
-            suggestionPaint.textSize = dp(STATUS_TEXT_DP)
-            suggestionPaint.color = keyHintColor
-            val shown = ellipsize(line, region, suggestionPaint)
-            val textY = stripCenterY - (suggestionPaint.descent() + suggestionPaint.ascent()) / 2
-            canvas.drawText(shown, left + region / 2f, textY, suggestionPaint)
-            suggestionPaint.textSize = dp(SUGGESTION_TEXT_DP)
             return
         }
 
@@ -1278,22 +1242,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
                 }
                 return
             }
-            if (statusLine != null) {
-                val toolbarCode = chipToolbarCodeAt(x)
-                if (toolbarCode != 0) {
-                    pressedToolbarCode = toolbarCode
-                    invalidate()
-                    if (shouldVibrate()) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    }
-                    handleKeyPress(
-                        KeyGuardKeyboard.Key(code = toolbarCode, label = "", isModifier = true)
-                    )
-                    return
-                }
-                onStatusTapped?.invoke()
-                return
-            }
             if (currentSuggestions.isNotEmpty()) {
                 val index = (x / (contentWidth / currentSuggestions.size)).toInt()
                 if (index in currentSuggestions.indices) {
@@ -1347,16 +1295,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             if (x >= center - box / 2f && x <= center + box / 2f) return code
         }
         return 0
-    }
-
-    /** True when [x] is inside one of the three edge icon boxes. */
-    private fun isOnToolbarIcon(x: Float): Boolean {
-        val box = dp(CHIP_DISMISS_DP)
-        for (code in chipIconCodes()) {
-            val center = chipIconCenterX(code)
-            if (x >= center - box / 2f && x <= center + box / 2f) return true
-        }
-        return false
     }
 
     private fun toolbarCodeAt(x: Float): Int {
