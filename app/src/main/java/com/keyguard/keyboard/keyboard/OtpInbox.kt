@@ -6,9 +6,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * The one-time code the keyboard is holding, and the way the keyboard hears
  * about it.
  *
- * The notification listener writes here; the keyboard reads here when it draws
- * its strip. It is a singleton because the two live in different components
- * that Android starts independently: the listener runs whenever a notification
+ * The SMS receiver writes here; the keyboard reads here when it draws its
+ * strip. It is a singleton because the two live in different components that
+ * Android starts independently: the receiver runs whenever a text message
  * arrives, the keyboard only while someone is typing.
  *
  * A code is held for [TTL_MILLIS] and then forgotten, whether or not anyone
@@ -30,12 +30,12 @@ object OtpInbox {
 
     /**
      * Codes that were used or dismissed. Kept so a listener that re-reads the
-     * notifications already in the shade cannot put a dismissed code back.
+     * messages already delivered cannot put a dismissed code back.
      */
     private val dismissed = HashSet<String>()
 
     /**
-     * Take a code from a notification. Returns false when it was ignored: too
+     * Take a code from a message. Returns false when it was ignored: too
      * old, the same code we already hold, or not shaped like a code at all.
      */
     fun offer(value: String, source: String, now: Long = System.currentTimeMillis()): Boolean {

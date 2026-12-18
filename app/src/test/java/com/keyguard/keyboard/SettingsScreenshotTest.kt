@@ -97,20 +97,13 @@ class SettingsScreenshotTest {
     }
 
     /**
-     * The codes row in its failing state: notification access granted, and the
-     * system has not connected the listener. This is the line he reads when a
-     * code does not appear.
+     * The codes row with SMS access not granted, which is the state he sees
+     * before he allows it.
      */
     @Test
     @Config(qualifiers = "w361dp-h794dp-night-xhdpi")
-    fun settingsCodesRowWaitingForListener() {
-        android.provider.Settings.Secure.putString(
-            androidx.test.core.app.ApplicationProvider
-                .getApplicationContext<android.content.Context>().contentResolver,
-            "enabled_notification_listeners",
-            "com.keyguard.keyboard/com.keyguard.keyboard.keyboard.KeyGuardNotificationListener"
-        )
-        render(722, 1588, "phone-codes-waiting", scrollTo = 13)
+    fun settingsCodesRowWithoutSmsAccess() {
+        render(722, 1588, "phone-codes-waiting", scrollTo = 12)
     }
 
     @Test

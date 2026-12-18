@@ -32,13 +32,10 @@ class OtpChipSensitiveFieldTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
-        // The only switch for codes is the system's grant, so that is what a
-        // test has to give the app.
-        android.provider.Settings.Secure.putString(
-            context.contentResolver,
-            "enabled_notification_listeners",
-            "com.keyguard.keyboard/com.keyguard.keyboard.keyboard.KeyGuardNotificationListener"
-        )
+        // Codes come from text messages now, so that is the grant a test gives.
+        org.robolectric.Shadows.shadowOf(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        ).grantPermissions(android.Manifest.permission.RECEIVE_SMS)
         OtpInbox.reset()
         service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
         ReflectionHelpers.setField(
@@ -94,12 +91,9 @@ class OtpChipSensitiveFieldTest {
 
     @Test
     fun theCodeChipIsGoneWhenAccessIsNotGranted() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        android.provider.Settings.Secure.putString(
-            context.contentResolver,
-            "enabled_notification_listeners",
-            ""
-        )
+        org.robolectric.Shadows.shadowOf(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        ).denyPermissions(android.Manifest.permission.RECEIVE_SMS)
         OtpInbox.offer("168197", "Messages", System.currentTimeMillis())
         refresh()
 

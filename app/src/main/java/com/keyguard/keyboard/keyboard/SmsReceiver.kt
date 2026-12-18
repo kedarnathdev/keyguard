@@ -18,8 +18,9 @@ import android.util.Log
  * redaction. It costs one runtime permission, RECEIVE_SMS, which a sideloaded
  * app can hold.
  *
- * The notification listener stays as the fallback for anything that does not
- * arrive as a text message.
+ * This is the only source now. The notification listener it replaced is gone:
+ * it was a second, less reliable way to read the same message, and keeping it
+ * would have meant asking for a second permission that no longer does anything.
  */
 class SmsReceiver : BroadcastReceiver() {
 
@@ -40,11 +41,9 @@ class SmsReceiver : BroadcastReceiver() {
         val sender = messages.firstOrNull()?.displayOriginatingAddress
         val arrivedAt = messages.firstOrNull()?.timestampMillis ?: System.currentTimeMillis()
 
-        val code = OtpExtractor.extract(body, sender) ?: run {
-            recordSeen(context, sender, body, null)
-            return
-        }
-        recordSeen(context, sender, body, code)
+        val code = OtpExtractor.extract(body, sender)
+        CodeDiagnostics.record(context, sender, body, code)
+        if (code == null) return
         if (!OtpInbox.offer(code, sender ?: "SMS", arrivedAt)) return
         copyToClipboard(context, code)
     }
@@ -55,26 +54,6 @@ class SmsReceiver : BroadcastReceiver() {
             clipboard?.setPrimaryClip(ClipData.newPlainText("one-time code", code))
         } catch (e: Exception) {
             Log.w(TAG, "could not copy the code", e)
-        }
-    }
-
-    /** Keep the same diagnostics the notification path writes, so the Codes row stays truthful. */
-    private fun recordSeen(context: Context, sender: String?, body: String, code: String?) {
-        try {
-            val prefs = context.getSharedPreferences(SuggestionEngine.PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putLong(KeyGuardNotificationListener.KEY_DIAG_AT, System.currentTimeMillis())
-                .putString(KeyGuardNotificationListener.KEY_DIAG_APP, sender ?: "SMS")
-                .putString(KeyGuardNotificationListener.KEY_DIAG_TEXT, body.take(160))
-                .putString(KeyGuardNotificationListener.KEY_DIAG_CODE, code ?: "")
-                .putBoolean(KeyGuardNotificationListener.KEY_DIAG_REDACTED, false)
-                .putInt(
-                    KeyGuardNotificationListener.KEY_DIAG_SEEN,
-                    prefs.getInt(KeyGuardNotificationListener.KEY_DIAG_SEEN, 0) + 1
-                )
-                .apply()
-        } catch (e: Exception) {
-            Log.w(TAG, "could not record diagnostics", e)
         }
     }
 

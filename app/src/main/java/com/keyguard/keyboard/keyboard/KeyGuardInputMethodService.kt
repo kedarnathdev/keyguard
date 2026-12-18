@@ -54,7 +54,26 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    /** Called from the notification listener's thread when a code arrives. */
+    /**
+     * Bumped every time an editor starts. A row of one-character code boxes
+     * hands over by starting the next box, so this is how the typer below knows
+     * it is looking at a row of boxes rather than one field.
+     */
+    private var fieldStarts: Int = 0
+
+    /** Cancels a code entry that is still running when another starts. */
+    private var codeEntryToken: Int = 0
+
+    /**
+     * Commits one character. Digits go in as key events, which is what a
+     * one-character box accepts; anything else goes in as text.
+     *
+     * Replaced by a recorder in tests, because key events do not travel through
+     * the input connection in a unit test.
+     */
+    internal var typeCharacter: ((InputConnection, String) -> Unit)? = null
+
+    /** Called from the SMS receiver's thread when a code arrives. */
     private val otpListener: () -> Unit = {
         mainHandler.post { refreshStripChips() }
     }
@@ -96,7 +115,6 @@ class KeyGuardInputMethodService : InputMethodService() {
             Log.e(TAG, "Autocorrect engine unavailable", e)
         }
         OtpInbox.addListener(otpListener)
-        requestOtpListenerRebind()
     }
 
     override fun onDestroy() {
@@ -185,6 +203,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        fieldStarts++
         currentWord.clear()
         previousWord = ""
         pendingCorrection = null
@@ -194,6 +213,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        fieldStarts++
         currentWord.clear()
         previousWord = ""
         pendingCorrection = null
@@ -205,7 +225,6 @@ class KeyGuardInputMethodService : InputMethodService() {
         hideClipboardPanel()
         startClipboardWatch()
         refreshStripChips()
-        scanNotificationsForCode()
     }
 
     override fun onFinishInput() {
@@ -390,45 +409,12 @@ class KeyGuardInputMethodService : InputMethodService() {
         if (code == null && pendingClipChip == null) updateSuggestions()
     }
 
-    /**
-     * A notification listener can be killed with the keyboard's process. Asking
-     * the system to rebind it when the keyboard starts is the documented way to
-     * bring it back without the person having to visit Settings again.
-     */
-    private fun requestOtpListenerRebind() {
-        if (!isOtpDetectionEnabled()) return
-        KeyGuardNotificationListener.requestRebind(this)
-    }
+    /** Codes come from text messages now; there is one switch and it is the SMS grant. */
+    private fun isOtpDetectionEnabled(): Boolean = SmsReceiver.hasSmsAccess(this)
 
-    /**
-     * Look at the notifications already in the shade when the keyboard opens.
-     *
-     * A code usually arrives while the keyboard is closed, and the notification
-     * listener may not have been running to hear it: Android can kill this app's
-     * process between uses, and a listener also stops delivering after the APK
-     * is replaced. Without this, a chip only ever appeared if the keyboard
-     * happened to be up at the moment the message landed.
-     */
-    private fun scanNotificationsForCode() {
-        if (!isOtpDetectionEnabled()) return
-        // Already holding a fresh code: nothing to look for.
-        if (OtpInbox.peek() != null) return
-        Thread {
-            KeyGuardNotificationListener.scanActiveNow(this)
-            // Refresh either way: with a code it becomes a chip, without one
-            // the strip's explanation changes from "not connected" to what the
-            // scan actually found.
-            mainHandler.post { refreshStripChips() }
-        }.start()
-    }
-
-    private fun isOtpDetectionEnabled(): Boolean =
-        KeyGuardNotificationListener.hasNotificationAccess(this) || SmsReceiver.hasSmsAccess(this)
-
-    /** Tapping the code chip types it, and the code is then gone. */
+    /** Tapping the code chip types it one character at a time, and the code is then gone. */
     private fun onOtpChipTapped(code: String) {
-        val ic = currentInputConnection ?: return
-        commitText(ic, code)
+        typeCode(code)
         OtpInbox.clear()
         keyboardView?.setOtpChip(null)
         refreshStripChips()
@@ -638,6 +624,98 @@ class KeyGuardInputMethodService : InputMethodService() {
      * The input connection can be replaced under the keyboard mid-burst, and
      * commitText on the stale one returns false and drops the character.
      */
+    /**
+     * Types [code] into the field one character at a time.
+     *
+     * A code box is very often a row of boxes, each holding one character and
+     * moving the focus on by itself. A code committed whole lands in the first
+     * box and the rest is discarded by that box's own length limit, which is
+     * exactly what he saw. Typed character by character, each box gets its one
+     * character and hands over, which is what the form was built for.
+     *
+     * Follows wmkeyboard's approach: digits as key events, the input connection
+     * re-read for every character, and the field's own handover used as the
+     * clock rather than a fixed delay. If the field does not hand over after the
+     * first character it is a single field, and the rest goes in at once so a
+     * normal field still fills instantly.
+     */
+    private fun typeCode(code: String) {
+        val ic = currentInputConnection ?: return
+        if (code.length <= 1) {
+            commitText(ic, code)
+            return
+        }
+        val token = ++codeEntryToken
+        var boxes = false
+        var index = 0
+
+        fun finishInOneGo(connection: InputConnection) {
+            val tail = code.substring(index)
+            index = code.length
+            if (code.all { it.isDigit() }) {
+                connection.beginBatchEdit()
+                for (ch in tail) commitTypedCharacter(connection, ch.toString())
+                connection.endBatchEdit()
+            } else {
+                commitText(connection, tail)
+            }
+        }
+
+        // Declared as variables so the two can call each other: a field that
+        // hands over needs the poller to continue, and the poller needs the next
+        // character to be sent.
+        lateinit var step: () -> Unit
+        lateinit var waitForHandover: (Int, Long) -> Unit
+
+        waitForHandover = { starts, since ->
+            if (token == codeEntryToken) {
+                if (fieldStarts != starts) {
+                    boxes = true
+                    mainHandler.postDelayed({ step() }, CODE_ENTRY_FRAME_MS)
+                } else if (android.os.SystemClock.uptimeMillis() - since < CODE_BOX_HANDOFF_MS) {
+                    mainHandler.postDelayed({ waitForHandover(starts, since) }, CODE_ENTRY_POLL_MS)
+                } else {
+                    // No handover after the first character: one field, fill it now.
+                    currentInputConnection?.let { finishInOneGo(it) }
+                }
+            }
+        }
+
+        step = {
+            if (token == codeEntryToken) {
+                val connection = currentInputConnection
+                if (connection != null && index < code.length) {
+                    val starts = fieldStarts
+                    commitTypedCharacter(connection, code[index].toString())
+                    index++
+                    if (index < code.length) {
+                        if (boxes) {
+                            mainHandler.postDelayed({ step() }, CODE_ENTRY_FRAME_MS)
+                        } else {
+                            waitForHandover(starts, android.os.SystemClock.uptimeMillis())
+                        }
+                    }
+                }
+            }
+        }
+
+        step()
+    }
+
+    private fun commitTypedCharacter(connection: InputConnection, text: String) {
+        val hook = typeCharacter
+        if (hook != null) {
+            hook(connection, text)
+            return
+        }
+        val digit = text.singleOrNull()?.takeIf { it in '0'..'9' }
+        if (digit != null) {
+            sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_0 + (digit - '0'))
+        } else {
+            commitText(connection, text)
+        }
+    }
+
     private fun commitText(ic: InputConnection, text: CharSequence): Boolean {
         if (ic.commitText(text, 1)) return true
         val fresh = currentInputConnection
@@ -790,6 +868,15 @@ class KeyGuardInputMethodService : InputMethodService() {
     )
 
     companion object {
+        /** How long a code box is given to hand over to the next box. */
+        private const val CODE_BOX_HANDOFF_MS = 160L
+
+        /** How often the handover is checked while waiting. */
+        private const val CODE_ENTRY_POLL_MS = 16L
+
+        /** A frame for the next box's view before its first character. */
+        private const val CODE_ENTRY_FRAME_MS = 32L
+
         private const val TAG = "KeyGuardIME"
         private val WORD_BREAK_CHARS = charArrayOf(',', '.', '!', '?', ';', ':')
     }
