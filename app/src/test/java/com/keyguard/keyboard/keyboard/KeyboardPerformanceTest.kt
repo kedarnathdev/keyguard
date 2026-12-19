@@ -145,7 +145,7 @@ class KeyboardPerformanceTest {
         assertEqualsInt(hitIterations, found)
     }
 
-    /** What the preview window itself costs per key, now that it exists. */
+    /** What the key preview costs per key now that it is drawn in the view. */
     @Test
     fun previewCostPerKey() {
         ApplicationProvider.getApplicationContext<Context>()

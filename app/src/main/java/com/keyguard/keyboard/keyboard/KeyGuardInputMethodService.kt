@@ -586,8 +586,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         if (char.isLetter()) {
             pendingCorrection = null
             currentWord.append(char.lowercaseChar())
-            kb.resetShift()
-            keyboardView?.updateKeyboard()
+            // Only a letter typed while shift is on changes the labels, and
+            // resetShift() has already rebuilt them when it does. Rebuilding the
+            // layout for every lowercase letter was work the next keystroke had
+            // to wait behind.
+            if (kb.resetShift()) keyboardView?.updateKeyboard()
             updateSuggestions()
         } else if (char.isWhitespace() || char in WORD_BREAK_CHARS) {
             currentWord.clear()

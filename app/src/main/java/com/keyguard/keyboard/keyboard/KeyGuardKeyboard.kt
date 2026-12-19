@@ -167,11 +167,22 @@ class KeyGuardKeyboard(private val context: Context) {
      * Reset shift after typing a character (for single-shift mode).
      * Caps lock survives.
      */
-    fun resetShift() {
+    /**
+     * Turn shift off once a character has been typed, the way the reference
+     * keyboard does.
+     *
+     * @return true when the state changed and the labels were rebuilt, so the
+     *   caller only refreshes the view when there is something to refresh.
+     *   Typing an ordinary lowercase letter used to rebuild the whole layout on
+     *   every keystroke for nothing.
+     */
+    fun resetShift(): Boolean {
         if (shifted && !capsLock) {
             shifted = false
             buildKeys()
+            return true
         }
+        return false
     }
 
     fun toggleMode() {

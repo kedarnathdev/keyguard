@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputConnectionWrapper
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,9 +19,10 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 /**
- * Renders the keyboard with the key preview on screen to a PNG, using the real
- * drawing code for both the keyboard and the preview content view. This is a
- * rendering of the actual views, not a device screenshot.
+ * Renders the keyboard with a key held down to a PNG, using the real drawing
+ * code. The preview is part of the keyboard view now, so one render of the view
+ * shows exactly what the device shows: no window composition, no shadow drawn
+ * by hand.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -51,9 +53,8 @@ class KeyPreviewScreenshotTest {
             View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.AT_MOST)
         )
         view.layout(0, 0, 1080, view.measuredHeight)
-        view.updateSuggestions(listOf("the", "then", "there"))
 
-        // Press "g" so the preview shows above it.
+        // Hold "g" so the preview is drawn above it.
         val key = keyboard.getKeys().first { it.code == 'G'.code }
         val bounds = view.keyBounds(key)!!
         val down = MotionEvent.obtain(
@@ -62,48 +63,25 @@ class KeyPreviewScreenshotTest {
         view.onTouchEvent(down)
         down.recycle()
 
-        val keyboardBitmap = Bitmap.createBitmap(1080, view.measuredHeight, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(keyboardBitmap)
-        canvas.drawColor(Color.WHITE)
+        assertTrue("the preview is not showing", view.isPreviewShowing())
+
+        val bitmap = Bitmap.createBitmap(1080, view.measuredHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
         view.draw(canvas)
 
-        val preview = view.getPreview()
-        assertTrue("preview did not open", preview != null && preview.isShowing())
-
-        val popupView = preview!!.window.contentView
-        // Render at the window's real size, the way the window manager lays it out.
-        val popupSize = preview.getPreviewSize()
-        popupView.measure(
-            View.MeasureSpec.makeMeasureSpec(popupSize, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(popupSize, View.MeasureSpec.EXACTLY)
+        // The preview is painted where the view says it is: check the pixel in
+        // the middle of its top edge, which is the fill and not the glyph.
+        val preview = view.getPreviewBounds()
+        val fill = view.getPreviewBackgroundColor()
+        val probe = bitmap.getPixel(preview.centerX().toInt(), (preview.top + 6).toInt())
+        assertEquals(
+            "the preview fill is not where the view says it is: " +
+                Integer.toHexString(probe) + " vs " + Integer.toHexString(fill),
+            fill, probe
         )
-        popupView.layout(0, 0, popupSize, popupSize)
-        val popupBitmap = Bitmap.createBitmap(popupSize, popupSize, Bitmap.Config.ARGB_8888)
-        val popupCanvas = Canvas(popupBitmap)
-        popupView.draw(popupCanvas)
 
-        // Compose the way the window manager would: the preview sits just
-        // above the pressed key, horizontally centred on it.
-        val gap = 6f * view.resources.displayMetrics.density
-        val left = (bounds.centerX() - popupBitmap.width / 2f).toInt()
-        val top = (bounds.top - gap - popupBitmap.height).toInt()
-        // The real window carries a 6dp elevation shadow; draw one so the
-        // rendering matches what the device shows.
-        val shadow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(40, 0, 0, 0)
-            maskFilter = android.graphics.BlurMaskFilter(8f, android.graphics.BlurMaskFilter.Blur.NORMAL)
-        }
-        canvas.drawRoundRect(
-            android.graphics.RectF(
-                left.toFloat(), top.toFloat() + 3f,
-                left + popupBitmap.width.toFloat(), top + popupBitmap.height.toFloat() + 3f
-            ),
-            8f, 8f, shadow
-        )
-        canvas.drawBitmap(popupBitmap, left.toFloat(), top.toFloat(), null)
-
-        val out = File("/downloads/keyguard-popup-preview.png")
-        out.outputStream().use { keyboardBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val out = File("/downloads/keyguard-key-preview.png")
+        out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertTrue("screenshot was not written", out.length() > 0)
 
         val up = MotionEvent.obtain(
@@ -111,5 +89,6 @@ class KeyPreviewScreenshotTest {
         )
         view.onTouchEvent(up)
         up.recycle()
+        assertTrue("the preview stayed after the finger lifted", !view.isPreviewShowing())
     }
 }

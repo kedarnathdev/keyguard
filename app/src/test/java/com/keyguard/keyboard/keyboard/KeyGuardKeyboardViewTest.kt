@@ -412,12 +412,11 @@ class KeyGuardKeyboardViewTest {
         view.onTouchEvent(down)
         down.recycle()
 
-        // No post, no animation callback: the popup is showing on the same
-        // frame the key went down, which is what "characters land immediately"
-        // feels like on the reference keyboard.
-        val preview = view.getPreview()
-        assertNotNull(preview)
-        assertTrue("the preview should be visible on key down", preview!!.isShowing())
+        // No post, no animation callback, no window: the preview is part of the
+        // frame the key went down in, which is what "characters land
+        // immediately" feels like on the reference keyboard.
+        assertTrue("the preview should be drawn on key down", view.isPreviewShowing())
+        assertEquals("g", view.getPreviewLabel().toString())
         assertEquals(1, view.getActivePressCount())
     }
 
@@ -495,7 +494,103 @@ class KeyGuardKeyboardViewTest {
 
         assertEquals(
             KeyboardThemes.forest.popupBackground,
-            view.getPreview()!!.getBackgroundColor()
+            view.getPreviewBackgroundColor()
+        )
+        assertTrue(view.isPreviewShowing())
+    }
+
+    /**
+     * The character must not wait behind the haptic.
+     *
+     * performHapticFeedback is a synchronous call into the window manager, so
+     * it is requested after the key has been handled. This test fails if it
+     * moves back in front of the commit, which is how it shipped until now.
+     */
+    @Test
+    fun theCharacterLandsBeforeTheHapticIsRequested() {
+        android.provider.Settings.System.putInt(
+            ApplicationProvider.getApplicationContext<Context>().contentResolver,
+            android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1
+        )
+        ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("keyguard_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("key_vibration", true).commit()
+
+        val order = mutableListOf<String>()
+        val service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
+        ReflectionHelpers.setField(service, "mInputConnection", object : InputConnectionWrapper(null, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                order.add("commit:$text")
+                return true
+            }
+            override fun beginBatchEdit(): Boolean = true
+            override fun endBatchEdit(): Boolean = true
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = true
+            override fun performEditorAction(editorAction: Int): Boolean = true
+        })
+
+        val keyboard = KeyGuardKeyboard(service)
+        val view = object : KeyGuardKeyboardView(service) {
+            override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                order.add("haptic")
+                return true
+            }
+        }
+        view.setKeyboard(keyboard)
+        measure(view)
+
+        val key = keyboard.getKeys().first { it.code == 'A'.code }
+        val bounds = view.keyBounds(key)!!
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0)
+        view.onTouchEvent(down)
+        down.recycle()
+
+        assertEquals(listOf("commit:a", "haptic"), order)
+    }
+
+    /**
+     * A lowercase letter must not rebuild the key geometry.
+     *
+     * Every letter used to call updateKeyboard(), which re-derived every row
+     * and re-measured all forty keys, on the thread that had to deliver the
+     * next character. Only a letter typed while shift is on changes anything.
+     */
+    @Test
+    fun typingALowercaseLetterDoesNotRebuildTheLayout() {
+        val service = Robolectric.buildService(KeyGuardInputMethodService::class.java).create().get()
+        ReflectionHelpers.setField(service, "mInputConnection", Sink())
+        val keyboard = KeyGuardKeyboard(service)
+        val view = KeyGuardKeyboardView(service)
+        view.setKeyboard(keyboard)
+        measure(view)
+
+        // The service keeps its own keyboard and view; point them at these so a
+        // press goes through the same path it does on the phone.
+        ReflectionHelpers.setField(service, "keyboard", keyboard)
+        ReflectionHelpers.setField(service, "keyboardView", view)
+
+        val before = view.getLayoutRebuildCount()
+        val key = keyboard.getKeys().first { it.code == 'A'.code }
+        val bounds = view.keyBounds(key)!!
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0)
+        view.onTouchEvent(down)
+        down.recycle()
+        assertEquals(
+            "typing a lowercase letter rebuilt the layout",
+            before, view.getLayoutRebuildCount()
+        )
+
+        // A capital does change the labels, so that one still rebuilds.
+        val shift = keyboard.getKeys().first { it.code == KeyGuardKeyboard.KEYCODE_SHIFT }
+        val shiftBounds = view.keyBounds(shift)!!
+        val shiftDown = MotionEvent.obtain(
+            0, 0, MotionEvent.ACTION_DOWN, shiftBounds.centerX(), shiftBounds.centerY(), 0
+        )
+        view.onTouchEvent(shiftDown)
+        shiftDown.recycle()
+        assertTrue(
+            "shift must still refresh the labels",
+            view.getLayoutRebuildCount() > before
         )
     }
 

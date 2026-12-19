@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -47,7 +48,11 @@ import com.keyguard.keyboard.R
  * test, the icon paths are built once, and the system haptic setting is read
  * once instead of once per key.
  */
-class KeyGuardKeyboardView @JvmOverloads constructor(
+/**
+ * Open so a test can subclass it and watch the order of the haptic and the
+ * commit without a device.
+ */
+open class KeyGuardKeyboardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
@@ -151,8 +156,31 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private var selectedSuggestionIndex: Int = -1
     private var pressedToolbarCode: Int = 0
 
-    private var preview: KeyPreviewPopup? = null
     private var previewEnabled: Boolean = true
+
+    /**
+     * The key preview, drawn by this view on its own canvas.
+     *
+     * It used to be a PopupWindow. Every press either added or moved that
+     * window and every release removed it, so a single character cost two
+     * window-manager transactions on the same thread that has to deliver the
+     * next one, plus a 60 ms enter animation and a 45 ms exit animation on a
+     * window of its own. AOSP's keyboard keeps its preview inside the keyboard
+     * window for exactly this reason: KeyPreviewChoreographer adds the preview
+     * as a child view of a placer view and then only moves it, and showing it
+     * is `setVisibility(VISIBLE)`. Drawing it here costs one more draw call in
+     * a frame the keyboard is painting anyway.
+     */
+    private var previewLabel: CharSequence = ""
+    private val previewRect: RectF = RectF()
+    private val previewFillPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val previewStrokePaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val previewTextPaint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var previewSizePx: Float = 0f
+    private var previewTextSizePx: Float = 0f
+    private var previewCornerRadius: Float = 0f
+    private var previewStrokeWidth: Float = 0f
+    private var previewGap: Float = 0f
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -241,6 +269,13 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         const val SUGGESTION_TEXT_DP = 19f
         const val TOOLBAR_ICON_DP = 19f
 
+        /** The preview square, its glyph, and how far above the key it floats. */
+        private const val PREVIEW_SIZE_DP = 56f
+        private const val PREVIEW_TEXT_SP = 30f
+        private const val PREVIEW_CORNER_DP = 8f
+        private const val PREVIEW_STROKE_DP = 1.5f
+        private const val PREVIEW_GAP_DP = 6f
+
         private const val KEY_REPEAT_DELAY = 50L
         private const val KEY_REPEAT_START_DELAY = 400L
         private const val HAPTIC_SETTING = "haptic_feedback_enabled"
@@ -323,6 +358,12 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         iconStrokePaint.style = Paint.Style.STROKE
         iconStrokePaint.strokeCap = Paint.Cap.ROUND
         iconStrokePaint.strokeJoin = Paint.Join.ROUND
+
+        previewFillPaint.style = Paint.Style.FILL
+        previewStrokePaint.style = Paint.Style.STROKE
+        previewTextPaint.textAlign = Paint.Align.CENTER
+        previewTextPaint.isFakeBoldText = true
+        previewTextPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
 
     private fun setupDimensions() {
@@ -334,6 +375,12 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         keyCornerRadius = dp(KEY_CORNER_DP)
         pressInset = dp(1f)
         iconSize = dp(TOOLBAR_ICON_DP)
+
+        previewSizePx = dp(PREVIEW_SIZE_DP)
+        previewTextSizePx = sp(PREVIEW_TEXT_SP)
+        previewCornerRadius = dp(PREVIEW_CORNER_DP)
+        previewStrokeWidth = dp(PREVIEW_STROKE_DP)
+        previewGap = dp(PREVIEW_GAP_DP)
     }
 
     private fun applyTheme() {
@@ -367,7 +414,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         chipStrokePaint.color = keyHintColor
         chipStrokePaint.style = Paint.Style.STROKE
         chipStrokePaint.strokeCap = Paint.Cap.ROUND
-        preview?.setTheme(theme)
     }
 
     /** The theme currently painted, for tests and for the settings preview. */
@@ -423,7 +469,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        preview?.dismiss()
+        clearPreview()
         prefs.unregisterOnSharedPreferenceChangeListener(themeChangeListener)
         handler.removeCallbacksAndMessages(null)
         if (hapticObserverRegistered) {
@@ -511,16 +557,38 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
 
     fun getActivePressCount(): Int = presses.size
 
-    /** The preview window, for tests and for the IME to dismiss. */
-    fun getPreview(): KeyPreviewPopup? = preview
+    /** True while the pressed key's glyph is drawn above the keys. */
+    fun isPreviewShowing(): Boolean = previewLabel.isNotEmpty()
+
+    /** The glyph the preview is drawing, for tests. */
+    fun getPreviewLabel(): CharSequence = previewLabel
+
+    /** Where the preview is drawn, for tests and for the screenshot test. */
+    fun getPreviewBounds(): RectF = RectF(previewRect)
+
+    /** The fill the preview is painted with, for tests. */
+    fun getPreviewBackgroundColor(): Int = theme.popupBackground
+
+    /** Side length of the preview square, in pixels. */
+    fun getPreviewSize(): Int = previewSizePx.toInt()
 
     fun dismissPreview() {
         presses.values.forEach { it.previewShown = false }
-        preview?.dismiss()
+        clearPreview()
+    }
+
+    /** Forget the preview and repaint, so nothing of it is left on screen. */
+    private fun clearPreview() {
+        if (previewLabel.isEmpty()) return
+        previewLabel = ""
+        invalidate()
     }
 
     /** Height of the suggestion and toolbar strip above the keys. */
     fun getStripHeight(): Float = stripHeight
+
+    /** How many times the key geometry has been rebuilt, for tests. */
+    fun getLayoutRebuildCount(): Int = layoutRebuilds
 
     /** Gap between two keys in a row, in pixels. */
     fun getKeyGap(): Float = keySpacing
@@ -615,7 +683,11 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     }
 
     /** Compute row positions and key widths once, so drawing and hit testing just read them. */
+    /** How many times the row geometry has been rebuilt, for tests. */
+    private var layoutRebuilds: Int = 0
+
     private fun rebuildLayout() {
+        layoutRebuilds++
         if (keys.isEmpty() || keyWidth <= 0f) {
             rows = emptyList()
             return
@@ -721,6 +793,41 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         for (row in rows) {
             drawKeyRow(canvas, row)
         }
+
+        drawKeyPreview(canvas)
+    }
+
+    /**
+     * The pressed key's glyph, lifted above the key.
+     *
+     * Drawn last, so it sits over the strip and the keys, and clamped to the
+     * view so a preview for the top row is never clipped away.
+     */
+    private fun drawKeyPreview(canvas: Canvas) {
+        if (previewLabel.isEmpty() || previewSizePx <= 0f) return
+
+        if (previewRect.isEmpty) return
+
+        previewFillPaint.color = theme.popupBackground
+        canvas.drawRoundRect(previewRect, previewCornerRadius, previewCornerRadius, previewFillPaint)
+
+        if (previewStrokeWidth > 0f) {
+            previewStrokePaint.strokeWidth = previewStrokeWidth
+            previewStrokePaint.color = theme.popupBorder
+            val inset = previewStrokeWidth / 2f
+            previewRect.inset(inset, inset)
+            canvas.drawRoundRect(previewRect, previewCornerRadius, previewCornerRadius, previewStrokePaint)
+            previewRect.inset(-inset, -inset)
+        }
+
+        previewTextPaint.color = theme.popupText
+        previewTextPaint.textSize = previewTextSizePx
+        val baseline = previewRect.centerY() -
+            (previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
+        canvas.drawText(
+            previewLabel, 0, previewLabel.length,
+            previewRect.centerX(), baseline, previewTextPaint
+        )
     }
 
     /** The strip above the keys: suggestions while typing, otherwise the toolbar. */
@@ -1315,24 +1422,38 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         // Space is the one key that gets no preview.
         if (key.code == KeyGuardKeyboard.KEYCODE_SPACE) return
         if (key.text.isEmpty() && InputPolicies.textToCommit(key.code, false) == null) return
+        if (key.label.isEmpty()) return
 
         val bounds = keyBounds(key) ?: return
-        val popup = preview ?: KeyPreviewPopup(context).also {
-            preview = it
-            it.setTheme(theme)
-        }
-        popup.show(this, key.label, bounds.centerX(), bounds.top)
+        // Set the glyph and where it goes. Nothing is attached, laid out or
+        // animated: the next frame of this view paints it, which is the frame
+        // the pressed key is already being painted in.
+        previewLabel = key.label
+        placePreview(bounds.centerX(), bounds.top)
         press.previewShown = true
+    }
+
+    /**
+     * Work out the preview's box for a key pressed at [centerX], [keyTop].
+     *
+     * Done once, when the key goes down, so the frame that paints it only has
+     * to draw. Clamped to the view: the number row sits at the very top and a
+     * preview above it would otherwise be half off-screen.
+     */
+    private fun placePreview(centerX: Float, keyTop: Float) {
+        val size = previewSizePx
+        val maxLeft = (width - size).coerceAtLeast(0f)
+        val left = (centerX - size / 2f).coerceIn(0f, maxLeft)
+        val top = (keyTop - previewGap - size).coerceAtLeast(0f)
+        previewRect.set(left, top, left + size, top + size)
     }
 
     private fun hidePreview(press: Press) {
         if (!press.previewShown) return
         press.previewShown = false
-        // Keep the window up while another finger is still previewing a key:
-        // showing and dismissing it once per finger is window-manager work on
-        // the main thread in the middle of a fast burst.
+        // Keep the preview up while another finger is still previewing a key.
         if (presses.values.none { it.previewShown }) {
-            preview?.dismiss()
+            clearPreview()
         }
     }
 
@@ -1371,7 +1492,7 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
         }
         presses.clear()
         pressedToolbarCode = 0
-        preview?.dismiss()
+        clearPreview()
         invalidate()
     }
 
@@ -1449,10 +1570,6 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
     private fun handleKeyPress(key: KeyGuardKeyboard.Key) {
         val service = context as? KeyGuardInputMethodService ?: return
 
-        if (shouldVibrate()) {
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        }
-
         when (key.code) {
             KeyGuardKeyboard.KEYCODE_SHIFT -> service.onKey(KeyGuardKeyboard.KEYCODE_SHIFT)
             KeyGuardKeyboard.KEYCODE_DELETE -> service.handleBackspace()
@@ -1464,6 +1581,22 @@ class KeyGuardKeyboardView @JvmOverloads constructor(
             KeyGuardKeyboard.KEYCODE_HIDE -> service.onKey(KeyGuardKeyboard.KEYCODE_HIDE)
             KeyGuardKeyboard.KEYCODE_SPACE -> service.handleSpace()
             else -> if (key.text.isNotEmpty()) service.onText(key.text) else service.onKey(key.code)
+        }
+
+        // The buzz is feedback for the finger, not part of getting the
+        // character into the editor. performHapticFeedback is a synchronous
+        // call into the window manager, so it goes after the commit: the
+        // character never waits behind the haptic. AOSP's LatinIME calls it
+        // before the key is handled, which is a round trip the character pays
+        // for; Gboard's own key effect is the same KEYBOARD_TAP constant, so
+        // the effect is not what makes typing feel slow here - the ordering is.
+        vibrateKeyPress()
+    }
+
+    /** The system's own key-click effect, the one the hardware has preloaded. */
+    private fun vibrateKeyPress() {
+        if (shouldVibrate()) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
     }
 

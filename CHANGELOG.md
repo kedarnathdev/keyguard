@@ -5,6 +5,26 @@ All notable changes to KeyGuard will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-20
+
+### Changed
+- Typing is quicker. The key preview used to be a popup window: every press
+  added or moved that window and every release removed it, which is two
+  window-manager transactions per character on the thread that has to deliver
+  the next one, plus a 60 ms fade-and-scale on the way in. It is now drawn by
+  the keyboard itself, in the frame the pressed key is already painted in, the
+  way AOSP's keyboard keeps its preview inside the keyboard window. Measured in
+  the test harness, a keystroke with the preview on went from 5.07 ms to 0.038 ms
+- The haptic is requested after the character reaches the editor instead of
+  before it, so the letter never waits behind a call into the window manager.
+  Same system key-click effect as before, so the feel of the buzz is unchanged
+- Typing an ordinary lowercase letter no longer rebuilds the whole key layout.
+  Only a letter typed while shift is on changes the labels, so only that one
+  does the work. The plain keystroke path halved, 142 us to 79 us
+
+### Removed
+- The preview popup window and its two animations
+
 ## [Unreleased]
 
 ### Fixed
