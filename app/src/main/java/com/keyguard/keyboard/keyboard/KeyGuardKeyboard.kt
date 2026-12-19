@@ -50,6 +50,9 @@ class KeyGuardKeyboard(private val context: Context) {
         /** Every row in the text layout spans this many key units. */
         const val ROW_UNITS = 10f
 
+        /** A third of the row: the width every key on the number and phone pads takes. */
+        const val PAD_KEY_UNITS = ROW_UNITS / 3f
+
         private const val EMOJI_CODE_BASE = -1000
 
         // Standard QWERTY layout
@@ -358,46 +361,56 @@ class KeyGuardKeyboard(private val context: Context) {
     /**
      * Build numeric-only keyboard.
      */
+    /**
+     * The number pad: three columns filling the width, four rows, and the
+     * backspace in the bottom row beside the 0 rather than on a row of its own.
+     *
+     * Every key is a third of the row. Three one-unit keys in a ten-unit row
+     * is what left the old pad as a small cluster in the middle of the screen.
+     */
     private fun buildNumericKeys() {
         for ((index, digit) in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9").withIndex()) {
-            keys.add(Key(code = digit[0].code, label = digit, width = 1f, row = index / 3))
+            keys.add(Key(code = digit[0].code, label = digit, width = PAD_KEY_UNITS, row = index / 3))
         }
-        val currentRow = 3
+        val lastRow = 3
 
-        // Row 4: . 0 ⌫
-        keys.add(Key(code = 46, label = ".", width = 1f, row = currentRow))
-        keys.add(Key(code = 48, label = "0", width = 1f, row = currentRow))
-        addDeleteKey(row = currentRow, width = 1f)
+        keys.add(Key(code = 46, label = ".", width = PAD_KEY_UNITS, row = lastRow))
+        keys.add(Key(code = 48, label = "0", width = PAD_KEY_UNITS, row = lastRow))
+        addDeleteKey(row = lastRow, width = PAD_KEY_UNITS)
     }
 
     /**
      * Build phone dialpad layout.
      * Five rows: 1-3, 4-6, 7-9, *0#, and the backspace row.
      */
+    /**
+     * The dialpad: four rows of three, filling the keyboard's width, with the
+     * backspace sharing the last row with the 0 instead of sitting alone
+     * underneath it.
+     */
     private fun buildPhoneKeys() {
         var currentRow = 0
 
-        keys.add(Key(code = 49, label = "1", width = 1f, row = currentRow))
-        keys.add(Key(code = 50, label = "2", hintLabel = "ABC", width = 1f, row = currentRow))
-        keys.add(Key(code = 51, label = "3", hintLabel = "DEF", width = 1f, row = currentRow))
+        keys.add(Key(code = 49, label = "1", width = PAD_KEY_UNITS, row = currentRow))
+        keys.add(Key(code = 50, label = "2", hintLabel = "ABC", width = PAD_KEY_UNITS, row = currentRow))
+        keys.add(Key(code = 51, label = "3", hintLabel = "DEF", width = PAD_KEY_UNITS, row = currentRow))
         currentRow++
 
-        keys.add(Key(code = 52, label = "4", hintLabel = "GHI", width = 1f, row = currentRow))
-        keys.add(Key(code = 53, label = "5", hintLabel = "JKL", width = 1f, row = currentRow))
-        keys.add(Key(code = 54, label = "6", hintLabel = "MNO", width = 1f, row = currentRow))
+        keys.add(Key(code = 52, label = "4", hintLabel = "GHI", width = PAD_KEY_UNITS, row = currentRow))
+        keys.add(Key(code = 53, label = "5", hintLabel = "JKL", width = PAD_KEY_UNITS, row = currentRow))
+        keys.add(Key(code = 54, label = "6", hintLabel = "MNO", width = PAD_KEY_UNITS, row = currentRow))
         currentRow++
 
-        keys.add(Key(code = 55, label = "7", hintLabel = "PQRS", width = 1f, row = currentRow))
-        keys.add(Key(code = 56, label = "8", hintLabel = "TUV", width = 1f, row = currentRow))
-        keys.add(Key(code = 57, label = "9", hintLabel = "WXYZ", width = 1f, row = currentRow))
+        keys.add(Key(code = 55, label = "7", hintLabel = "PQRS", width = PAD_KEY_UNITS, row = currentRow))
+        keys.add(Key(code = 56, label = "8", hintLabel = "TUV", width = PAD_KEY_UNITS, row = currentRow))
+        keys.add(Key(code = 57, label = "9", hintLabel = "WXYZ", width = PAD_KEY_UNITS, row = currentRow))
         currentRow++
 
-        keys.add(Key(code = 42, label = "*", width = 1f, row = currentRow))
-        keys.add(Key(code = 48, label = "0", hintLabel = "+", width = 1f, row = currentRow))
-        keys.add(Key(code = 35, label = "#", width = 1f, row = currentRow))
-        currentRow++
-
-        // Row 5: Backspace
-        addDeleteKey(row = currentRow, width = 1f)
+        // The last row carries four keys: * 0 # and the backspace.
+        val padLastRowWidth = ROW_UNITS / 4f
+        keys.add(Key(code = 42, label = "*", width = padLastRowWidth, row = currentRow))
+        keys.add(Key(code = 48, label = "0", hintLabel = "+", width = padLastRowWidth, row = currentRow))
+        keys.add(Key(code = 35, label = "#", width = padLastRowWidth, row = currentRow))
+        addDeleteKey(row = currentRow, width = padLastRowWidth)
     }
 }

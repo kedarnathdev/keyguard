@@ -46,10 +46,54 @@ class KeyGuardInputMethodService : InputMethodService() {
     /** A word the person restored by backspacing after a correction; never correct it twice. */
     private var restoredWord: String? = null
 
+    /** The clip last offered in the strip, kept until it is dismissed or used. */
+    private var pendingClipChip: String? = null
+
+    /** The last code the strip offered, so it is never stored as a copied clip. */
+    private var lastSeenOtp: String? = null
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * Bumped every time an editor starts. A row of one-character code boxes
+     * hands over by starting the next box, so this is how the typer below knows
+     * it is looking at a row of boxes rather than one field.
+     */
+    private var fieldStarts: Int = 0
+
+    /** Cancels a code entry that is still running when another starts. */
+    private var codeEntryToken: Int = 0
+
+    /**
+     * Commits one character. Digits go in as key events, which is what a
+     * one-character box accepts; anything else goes in as text.
+     *
+     * Replaced by a recorder in tests, because key events do not travel through
+     * the input connection in a unit test.
+     */
+    internal var typeCharacter: ((InputConnection, String) -> Unit)? = null
+
+    /** Called from the SMS receiver's thread when a code arrives. */
+    private val otpListener: () -> Unit = {
+        mainHandler.post { refreshStripChips() }
+    }
+
     /** Set from the editor on every start; blocks learning, suggestions and autocorrect. */
     private var mustNotLearn = false
     private var mustNotSuggest = false
     private var mustNotAutocorrect = false
+
+    /**
+     * True only for a real password field.
+     *
+     * This is deliberately narrower than [mustNotLearn]. That flag is also set
+     * by a URI field, a search box and anything with NO_SUGGESTIONS or
+     * NO_PERSONALIZED_LEARNING, which is most of Chrome. Using it to hide the
+     * clipboard button meant the button vanished in Chrome's address bar and
+     * anywhere else that asked not to be learned from, which has nothing to do
+     * with reading your own clipboard.
+     */
+    private var isPasswordField = false
 
     override fun onCreate() {
         super.onCreate()
@@ -70,9 +114,11 @@ class KeyGuardInputMethodService : InputMethodService() {
         } catch (e: Exception) {
             Log.e(TAG, "Autocorrect engine unavailable", e)
         }
+        OtpInbox.addListener(otpListener)
     }
 
     override fun onDestroy() {
+        OtpInbox.removeListener(otpListener)
         stopClipboardWatch()
         keyboardView?.dismissPreview()
         suggestionEngine?.destroy()
@@ -91,6 +137,18 @@ class KeyGuardInputMethodService : InputMethodService() {
             val view = KeyGuardKeyboardView(this)
             view.setKeyboard(kb)
             suggestionEngine?.let { view.setSuggestionEngine(it) }
+            view.onOtpChipTapped = { code -> onOtpChipTapped(code) }
+            view.onOtpChipDismissed = {
+                OtpInbox.clear()
+                keyboardView?.setOtpChip(null)
+                refreshStripChips()
+            }
+            view.onClipChipTapped = { text -> onClipChipTapped(text) }
+            view.onClipChipDismissed = {
+                pendingClipChip = null
+                keyboardView?.setRecentClipChip(null)
+                refreshStripChips()
+            }
             keyboardView = view
 
             val panel = ClipboardPanelView(this, clipboardPanelListener).apply {
@@ -145,6 +203,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        fieldStarts++
         currentWord.clear()
         previousWord = ""
         pendingCorrection = null
@@ -154,6 +213,7 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        fieldStarts++
         currentWord.clear()
         previousWord = ""
         pendingCorrection = null
@@ -164,6 +224,7 @@ class KeyGuardInputMethodService : InputMethodService() {
         keyboardView?.clearSuggestions()
         hideClipboardPanel()
         startClipboardWatch()
+        refreshStripChips()
     }
 
     override fun onFinishInput() {
@@ -190,7 +251,8 @@ class KeyGuardInputMethodService : InputMethodService() {
         mustNotLearn = InputPolicies.mustNotLearn(inputType, imeOptions)
         mustNotSuggest = InputPolicies.mustNotSuggest(inputType, imeOptions)
         mustNotAutocorrect = InputPolicies.mustNotAutocorrect(inputType, imeOptions)
-        kb.setPasswordMode(InputPolicies.isPassword(inputType))
+        isPasswordField = InputPolicies.isPassword(inputType)
+        kb.setPasswordMode(isPasswordField)
 
         when (inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER -> kb.setMode(KeyGuardKeyboard.MODE_NUMERIC)
@@ -244,7 +306,10 @@ class KeyGuardInputMethodService : InputMethodService() {
 
     /** Reads the clipboard whenever something new is copied while we are up. */
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        captureClipboard()
+        // A change while the keyboard is up is a fresh copy, so it may offer a
+        // chip. Only that path may: opening the keyboard must not resurrect a
+        // chip that was dismissed.
+        captureClipboard(offerChip = true)
     }
 
     private var watchingClipboard = false
@@ -262,9 +327,10 @@ class KeyGuardInputMethodService : InputMethodService() {
                 Log.e(TAG, "Could not watch the clipboard", e)
             }
         }
-        // A clip copied before the keyboard came up is still the one a person
-        // wants, so read the current clipboard as well.
-        captureClipboard()
+        // Read the clipboard as well, but without offering a chip: whatever was
+        // copied before the keyboard came up has already had its one showing,
+        // and a dismissed chip must not come back when the keyboard reopens.
+        captureClipboard(offerChip = false)
     }
 
     private fun stopClipboardWatch() {
@@ -284,7 +350,7 @@ class KeyGuardInputMethodService : InputMethodService() {
      * keyboard must not keep a copy of a credential. Text only - images and
      * content URIs are ignored rather than stored as opaque data.
      */
-    private fun captureClipboard() {
+    private fun captureClipboard(offerChip: Boolean = false) {
         if (mustNotLearn) return
         val history = clipboardHistory ?: return
         if (!history.isEnabled()) return
@@ -302,11 +368,72 @@ class KeyGuardInputMethodService : InputMethodService() {
             null
         }
         if (text.isNullOrBlank()) return
+        // A one-time code never goes into the history. The keyboard copies it
+        // to the clipboard itself, and storing it would leave the code lying
+        // around long after it stopped working.
+        if (OtpInbox.isHeldCode(text) || (lastSeenOtp != null && text.trim() == lastSeenOtp)) {
+            return
+        }
         history.capture(text)
+        // Offer what was just copied once, in the strip, until it is dismissed.
+        // A dismissed chip stays dismissed: only a new copy sets one again.
+        if (offerChip && !isPasswordField) {
+            pendingClipChip = text
+            refreshStripChips()
+        }
+    }
+
+    /**
+     * Decide what the strip shows above the keys: a one-time code, then the
+     * text just copied, then predictions, then the toolbar icons.
+     */
+    private fun refreshStripChips() {
+        val view = keyboardView ?: return
+
+        // The code chip is shown even in a numeric or password field. An OTP
+        // screen is usually exactly that: a six-digit field that Android or the
+        // page marks as number-password, or that asks for no personalized
+        // learning. Suppressing the chip there hid it on the one screen it is
+        // for. Nothing is captured or learned from those fields; the code is
+        // only offered back to the person who received it.
+        val code = if (isOtpDetectionEnabled()) OtpInbox.peek() else null
+        if (code != null) lastSeenOtp = code.value
+        view.setOtpChip(code?.value, code?.source)
+
+        // A copied clip is different: it can hold a password or a private
+        // message, so it stays out of sensitive fields entirely.
+        // The copied-text chip can hold a password, so it stays out of any field
+        // that asks not to be learned from; the clipboard button itself only
+        // hides in a real password field.
+        view.setRecentClipChip(if (code == null && !mustNotSuggest) pendingClipChip else null)
+        if (code == null && pendingClipChip == null) updateSuggestions()
+    }
+
+    /** Codes come from text messages now; there is one switch and it is the SMS grant. */
+    private fun isOtpDetectionEnabled(): Boolean = SmsReceiver.hasSmsAccess(this)
+
+    /** Tapping the code chip types it one character at a time, and the code is then gone. */
+    private fun onOtpChipTapped(code: String) {
+        typeCode(code)
+        OtpInbox.clear()
+        keyboardView?.setOtpChip(null)
+        refreshStripChips()
+    }
+
+    /** Tapping the copied-text chip pastes it, the same as a clipboard entry. */
+    private fun onClipChipTapped(text: String) {
+        val ic = currentInputConnection ?: return
+        commitText(ic, text)
+        pendingClipChip = null
+        keyboardView?.setRecentClipChip(null)
+        refreshStripChips()
     }
 
     private fun updateClipboardAvailability() {
-        val enabled = !mustNotLearn && clipboardHistory?.isEnabled() == true
+        // The clipboard is the person's own text, so the button belongs in every
+        // field that is not a real password field. A URI bar, a search box or a
+        // no-suggestions field all used to hide it.
+        val enabled = !isPasswordField && clipboardHistory?.isEnabled() == true
         keyboardView?.setClipboardEnabled(enabled)
     }
 
@@ -319,7 +446,7 @@ class KeyGuardInputMethodService : InputMethodService() {
     }
 
     private fun showClipboardPanel() {
-        if (mustNotLearn) return
+        if (isPasswordField) return
         val panel = clipboardPanel ?: return
         val view = keyboardView ?: return
         val history = clipboardHistory ?: return
@@ -341,8 +468,12 @@ class KeyGuardInputMethodService : InputMethodService() {
         }
     }
 
-    private fun hideClipboardPanel() {
-        val panel = clipboardPanel ?: return
+    /**
+     * One line for the clipboard panel saying why there is no code chip, so a
+     * missing chip explains itself without anyone opening Settings. Null when a
+     * code was found, so the panel stays quiet when the feature works.
+     */
+    private fun hideClipboardPanel() {        val panel = clipboardPanel ?: return
         if (panel.visibility == View.GONE) return
         panel.visibility = View.GONE
     }
@@ -370,7 +501,14 @@ class KeyGuardInputMethodService : InputMethodService() {
                 // Some OEM builds refuse writes from an IME; the paste below
                 // is what the person asked for either way.
             }
-            commitText(ic, text)
+            // A copied one-time code goes in the same way a tapped chip does.
+            // The code is on the clipboard too, and pasting it whole would hit
+            // the same one-character box that made the chip fail.
+            if (OtpExtractor.looksLikeCode(text)) {
+                typeCode(text)
+            } else {
+                commitText(ic, text)
+            }
             hideClipboardPanel()
         }
 
@@ -493,6 +631,156 @@ class KeyGuardInputMethodService : InputMethodService() {
      * The input connection can be replaced under the keyboard mid-burst, and
      * commitText on the stale one returns false and drops the character.
      */
+    /**
+     * Types [code] into the field one character at a time.
+     *
+     * A code box is very often a row of boxes, each holding one character and
+     * moving the focus on by itself. A code committed whole lands in the first
+     * box and the rest is discarded by that box's own length limit, which is
+     * exactly what he saw. Typed character by character, each box gets its one
+     * character and hands over, which is what the form was built for.
+     *
+     * Follows wmkeyboard's approach: digits as key events, the input connection
+     * re-read for every character, and the field's own handover used as the
+     * clock rather than a fixed delay. If the field does not hand over after the
+     * first character it is a single field, and the rest goes in at once so a
+     * normal field still fills instantly.
+     */
+    private fun typeCode(code: String) {
+        val ic = currentInputConnection ?: return
+        if (code.length <= 1) {
+            commitText(ic, code)
+            return
+        }
+        CodeTyper(code, ++codeEntryToken).start()
+    }
+
+    /**
+     * Types a code into the field one character at a time.
+     *
+     * A code box is very often a row of boxes, each holding one character and
+     * moving the focus on by itself. A code committed whole lands in the first
+     * box and the rest is discarded by that box's own length limit.
+     *
+     * Three things matter, and the third is what dropped his last digit:
+     *
+     * 1. The next character is sent only after the field has handed over to the
+     *    next box, which is detected as a new editor starting. A fixed delay
+     *    races the form.
+     * 2. The input connection is re-read for every character, because a row of
+     *    boxes replaces it as the focus moves.
+     * 3. Every character is checked to have actually landed, and retyped once
+     *    if it did not. The last box settles focus more slowly than the ones in
+     *    the middle, so its character can arrive while the box is still taking
+     *    focus and be silently dropped. That check only runs in a row of boxes,
+     *    where each box holds one character and a repeat is harmless; a plain
+     *    field is never retyped into, so nothing can be duplicated there.
+     */
+    private inner class CodeTyper(private val code: String, private val token: Int) {
+
+        private var index = 0
+        private var boxes = false
+
+        fun start() {
+            send(retriesLeft = 1)
+        }
+
+        private fun send(retriesLeft: Int) {
+            if (token != codeEntryToken) return
+            val connection = currentInputConnection ?: return
+            if (index >= code.length) return
+
+            val character = code[index].toString()
+            val starts = fieldStarts
+            commitTypedCharacter(connection, character)
+
+            val settle = if (index == code.length - 1) CODE_LAST_SETTLE_MS else CODE_SETTLE_MS
+            mainHandler.postDelayed({ verify(character, starts, retriesLeft) }, settle)
+        }
+
+        private fun verify(character: String, starts: Int, retriesLeft: Int) {
+            if (token != codeEntryToken) return
+            if (!boxes) {
+                advance(starts)
+                return
+            }
+            // The box handing over is proof it took the character: a one
+            // character box only moves the focus on once it is full. Without
+            // this, the next box looks empty and every character would be
+            // retyped into it, which is how "2404" came out as "2440".
+            if (fieldStarts != starts) {
+                advance(starts)
+                return
+            }
+            val connection = currentInputConnection
+            if (connection != null && landed(connection, character)) {
+                advance(starts)
+                return
+            }
+            if (retriesLeft > 0) {
+                mainHandler.postDelayed({ send(retriesLeft - 1) }, CODE_RETRY_SETTLE_MS)
+            } else {
+                advance(starts)
+            }
+        }
+
+        /** True when the focused box now holds [character]. */
+        private fun landed(connection: InputConnection, character: String): Boolean = try {
+            connection.getTextBeforeCursor(1, 0)?.toString() == character
+        } catch (e: Exception) {
+            true
+        }
+
+        private fun advance(starts: Int) {
+            index++
+            if (index >= code.length) return
+            awaitHandover(starts, android.os.SystemClock.uptimeMillis())
+        }
+
+        private fun awaitHandover(starts: Int, since: Long) {
+            if (token != codeEntryToken) return
+            if (fieldStarts != starts) {
+                boxes = true
+                val frame = if (index == code.length - 1) CODE_LAST_SETTLE_MS else CODE_ENTRY_FRAME_MS
+                mainHandler.postDelayed({ send(retriesLeft = 1) }, frame)
+                return
+            }
+            if (android.os.SystemClock.uptimeMillis() - since < CODE_BOX_HANDOFF_MS) {
+                mainHandler.postDelayed({ awaitHandover(starts, since) }, CODE_ENTRY_POLL_MS)
+                return
+            }
+            // No handover after the first character: one field, fill it now.
+            fillRemainder()
+        }
+
+        private fun fillRemainder() {
+            val connection = currentInputConnection ?: return
+            val tail = code.substring(index)
+            index = code.length
+            if (code.all { it.isDigit() }) {
+                connection.beginBatchEdit()
+                for (ch in tail) commitTypedCharacter(connection, ch.toString())
+                connection.endBatchEdit()
+            } else {
+                commitText(connection, tail)
+            }
+        }
+    }
+
+    private fun commitTypedCharacter(connection: InputConnection, text: String) {
+        val hook = typeCharacter
+        if (hook != null) {
+            hook(connection, text)
+            return
+        }
+        val digit = text.singleOrNull()?.takeIf { it in '0'..'9' }
+        if (digit != null) {
+            sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_0 + (digit - '0'))
+        } else {
+            commitText(connection, text)
+        }
+    }
+
     private fun commitText(ic: InputConnection, text: CharSequence): Boolean {
         if (ic.commitText(text, 1)) return true
         val fresh = currentInputConnection
@@ -645,6 +933,24 @@ class KeyGuardInputMethodService : InputMethodService() {
     )
 
     companion object {
+        /** How long a code box is given to hand over to the next box. */
+        private const val CODE_BOX_HANDOFF_MS = 160L
+
+        /** How often the handover is checked while waiting. */
+        private const val CODE_ENTRY_POLL_MS = 16L
+
+        /** A frame for the next box's view before its first character. */
+        private const val CODE_ENTRY_FRAME_MS = 32L
+
+        /** How long to wait before checking that a character actually landed. */
+        private const val CODE_SETTLE_MS = 24L
+
+        /** The last box settles focus more slowly than the ones in the middle. */
+        private const val CODE_LAST_SETTLE_MS = 96L
+
+        /** Before retyping a character that did not land. */
+        private const val CODE_RETRY_SETTLE_MS = 120L
+
         private const val TAG = "KeyGuardIME"
         private val WORD_BREAK_CHARS = charArrayOf(',', '.', '!', '?', ';', ':')
     }

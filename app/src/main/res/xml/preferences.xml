@@ -79,8 +79,36 @@
             android:summary="@string/settings_learn_new_words_summary"
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="otp_sms_access"
+            android:title="@string/settings_otp_sms"
+            android:summary="@string/settings_otp_sms_needed"
+            app:iconSpaceReserved="false" />
+
     </PreferenceCategory>
     
+    <PreferenceCategory
+        android:title="@string/settings_diagnostics"
+        app:iconSpaceReserved="false">
+
+
+
+        <Preference
+            android:key="diag_last"
+            android:title="@string/settings_diag_last"
+            android:summary="@string/settings_diag_last_empty"
+            app:iconSpaceReserved="false" />
+
+
+
+        <Preference
+            android:key="diag_clear"
+            android:title="@string/settings_diag_clear"
+            android:summary="@string/settings_diag_clear_summary"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory 
         android:title="@string/settings_privacy"
         app:iconSpaceReserved="false">
